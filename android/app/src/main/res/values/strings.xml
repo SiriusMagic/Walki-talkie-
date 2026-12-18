@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Walkie-Talkie</string>
+    <string name="hub_link_permission">Canal con Arka (Gateway Hub)</string>
+    <string name="perm_title">Permisos</string>
+    <string name="perm_intro">Para hablar con teléfonos cercanos sin internet, Walkie-Talkie necesita:</string>
+    <string name="perm_nearby">Dispositivos cercanos</string>
+    <string name="perm_nearby_why">Encontrar y conectar por Bluetooth y Wi-Fi con los teléfonos de tu canal.</string>
+    <string name="perm_mic">Micrófono</string>
+    <string name="perm_mic_why">Hablar mientras mantienes pulsado el botón. No se guarda ninguna grabación.</string>
+    <string name="perm_notify">Notificaciones</string>
+    <string name="perm_notify_why">Seguir escuchando con la pantalla apagada.</string>
+    <string name="perm_allow">Permitir</string>
+    <string name="perm_denied">Sin «Dispositivos cercanos» la radio no encuentra a nadie.</string>
+    <string name="perm_settings">Abrir ajustes</string>
+    <string name="perm_later">Continuar</string>
+    <string name="radio_on">Radio encendida</string>
+    <string name="radio_is_off">Radio apagada</string>
+    <string name="radio_off">Apagar</string>
+    <string name="channel">Canal %1$d</string>
+    <string name="channel_pick">Elige un canal</string>
+    <string name="peers_none">Buscando teléfonos en este canal…</string>
+    <string name="peers">Conectados: %1$s</string>
+    <string name="hearing">%1$s está hablando…</string>
+    <string name="talking">Hablando… suelta para terminar</string>
+    <string name="hold_to_talk">Mantén pulsado para hablar</string>
+    <string name="voice_line">🎙 Voz · %1$d s</string>
+    <string name="message_hint">Escribe un mensaje</string>
+    <string name="send">Enviar</string>
+    <string name="nobody">No hay nadie conectado en este canal.</string>
+    <string name="off_first">Enciende la radio primero.</string>
+    <string name="mic_needed">Hace falta el permiso del micrófono.</string>
+    <string name="settings">Ajustes</string>
+    <string name="name">Tu nombre</string>
+    <string name="language">Idioma</string>
+    <string name="arka">Conexión IPC con Gateway Hub</string>
+    <string name="arka_why">Deja que Arka lea el chat y escriba por ti. Apagado por defecto.</string>
+    <string name="done">Listo</string>
+    <string name="notify_channel">Radio</string>
+    <string name="notify_title">Walkie-Talkie · canal %1$d</string>
+    <string name="notify_text">Escuchando a los teléfonos cercanos</string>
+    <string name="empty_chat">Aún no hay mensajes. Escribe o mantén pulsado el micrófono.</string>
+    <string name="radio_error">Error de la radio: %1$s</string>
+    <string name="you">Tú</string>
+</resources>

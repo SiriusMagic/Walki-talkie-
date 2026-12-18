@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- compose-bom 2026.12 needs compileSdk 37 and a newer Android Gradle Plugin: the family stays on the BOM
+         Stone uses (2026.06.01) and moves all apps together. -->
+    <issue id="GradleDependency">
+        <ignore regexp="compose-bom" />
+    </issue>
+</lint>

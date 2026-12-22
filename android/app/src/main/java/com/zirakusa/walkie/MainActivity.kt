@@ -1,6 +1,7 @@
 package com.zirakusa.walkie
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
@@ -16,13 +17,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.zirakusa.walkie.net.Needs
+import com.zirakusa.walkie.net.Radio
+import com.zirakusa.walkie.net.RadioService
 import com.zirakusa.walkie.ui.LanguageScreen
 import com.zirakusa.walkie.ui.MainScreen
 import com.zirakusa.walkie.ui.PermissionScreen
 import com.zirakusa.walkie.ui.WalkieTheme
 import java.util.Locale
 
-/** Language (first start), then permissions, then the radio: chat and push-to-talk. */
+/** Language (first start), then permissions, then the radio: chat, push-to-talk, notes, images and calls. */
 class MainActivity : ComponentActivity() {
     private lateinit var settings: Settings
 
@@ -37,6 +40,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         settings = Settings(this)
+        Radio.init(this)
+        answer(intent)
         if (settings.name.isEmpty()) settings.name = Build.MODEL.orEmpty().ifBlank { "Walkie" }
         setContent {
             WalkieTheme {
@@ -53,6 +58,13 @@ class MainActivity : ComponentActivity() {
                 } }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); answer(intent) }
+
+    /** «Aceptar» in the ringing notification: the app is now on screen, so the microphone may open. */
+    private fun answer(intent: Intent?) {
+        if (intent?.action == RadioService.ACCEPT && missing(listOf(Needs.MIC)).isEmpty()) Radio.accept()
     }
 
     private fun missing(perms: List<String>) =

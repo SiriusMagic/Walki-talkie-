@@ -1,10 +1,19 @@
 package com.zirakusa.walkie
 
+import com.zirakusa.walkie.ipc.CallNow
 import com.zirakusa.walkie.ipc.HubSession
+import com.zirakusa.walkie.ipc.Person
+import com.zirakusa.walkie.ipc.Reply
 import com.zirakusa.walkie.ipc.Sent
 import com.zirakusa.walkie.ipc.WalkieControl
 import com.zirakusa.walkie.ipc.WalkieMcp
+import com.zirakusa.walkie.ipc.WalkieTools
+import com.zirakusa.walkie.net.CallPhase
+import com.zirakusa.walkie.net.CallPolicy
 import com.zirakusa.walkie.net.ChatLine
+import com.zirakusa.walkie.net.Conversation
+import com.zirakusa.walkie.net.Kind
+import com.zirakusa.walkie.net.Reach
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,11 +27,41 @@ class WalkieMcpTest {
         override var on = true
         override var channel = 1
         override val name = "Ana"
-        override var peers = listOf("Luis")
-        override val lines = mutableListOf(ChatLine(1, "Luis", "hola", false), ChatLine(2, "Ana", "", true, voiceSeconds = 4))
+        var people_ = mutableListOf(Person("Luis", "Luis"), Person("Mamá", "Pixel 8", alias = "Mamá", favorite = true, reach = Reach.NEAR),
+            Person("Viejo", "Viejo", canCall = false))
+        override val people get() = people_
+        override val peers get() = people_.map { it.name }
+        override val lines = mutableListOf(ChatLine(1, "Luis", "hola", false), ChatLine(2, "Ana", "", true, voiceSeconds = 4),
+            ChatLine(3, "Luis", "", false, 12, Kind.NOTE, file = "secret-audio"),
+            ChatLine(4, "Luis", "", false, kind = Kind.IMAGE, file = "img", bytes = 40_000),
+            ChatLine(5, "Luis", "missed", false, kind = Kind.CALL))
+        override var call = CallNow()
+        override val codec = "opus"
+        var policy = CallPolicy.EVERYONE
+        override val callsFrom get() = policy
+        override val expiryDays = 30
+        override var conversations = listOf(Conversation(1, 5, 5), Conversation(3, 2, 1))
         val sent = mutableListOf<String>()
+        var asked: Any? = null
         override fun send(text: String): Sent = when { !on -> Sent.OFF; peers.isEmpty() -> Sent.ALONE; else -> Sent.OK.also { sent += text } }
         override fun moveTo(channel: Int) { this.channel = channel }
+        override fun askCall(person: Person): Reply = when {
+            call.phase != CallPhase.IDLE || asked != null -> Reply.BUSY
+            else -> Reply.WAITING.also { asked = person }
+        }
+        override fun hangup(): Reply = if (call.phase == CallPhase.IDLE) Reply.NO_CALL else Reply.OK.also { call = CallNow() }
+        override fun contact(person: Person, alias: String?, favorite: Boolean?) {
+            val i = people_.indexOfFirst { it.announced == person.announced }
+            val p = people_[i]
+            val a = alias ?: p.alias
+            people_[i] = p.copy(alias = a, name = a.ifEmpty { p.announced }, favorite = favorite ?: p.favorite)
+        }
+        override fun setCallsFrom(policy: CallPolicy) { this.policy = policy }
+        override fun askForget(channel: Int?): Reply = when {
+            asked != null -> Reply.BUSY
+            conversations.isEmpty() || (channel != null && conversations.none { it.channel == channel }) -> Reply.EMPTY
+            else -> Reply.WAITING.also { asked = channel ?: "all" }
+        }
     }
 
     private val radio = Fake()
@@ -31,9 +70,15 @@ class WalkieMcpTest {
     private fun call(name: String, args: String = "{}") = JSONObject(mcp.answer(
         """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"$name","arguments":$args}}""")!!)
 
-    @Test fun listsFourStrictTools() {
+    private fun result(name: String, args: String = "{}") = call(name, args).getJSONObject("result")
+    private fun data(name: String, args: String = "{}") = result(name, args).getJSONObject("structuredContent")
+    private fun code(name: String, args: String = "{}") = result(name, args).also { assertTrue(it.getBoolean("isError")) }
+        .getJSONObject("structuredContent").getJSONObject("error").getString("code")
+
+    @Test fun listsElevenStrictTools() {
         val tools = JSONObject(mcp.answer("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")!!).getJSONObject("result").getJSONArray("tools")
-        assertEquals(4, tools.length())
+        assertEquals(11, tools.length())
+        assertEquals(WalkieTools.names, (0 until tools.length()).map { tools.getJSONObject(it).getString("name") })
         for (i in 0 until tools.length()) {
             val t = tools.getJSONObject(i)
             assertTrue(t.getString("name").startsWith("walkie_"))
@@ -52,7 +97,7 @@ class WalkieMcpTest {
     @Test fun sendsAndExplainsWhyNot() {
         assertFalse(call("walkie_send", """{"text":"voy en camino"}""").getJSONObject("result").getBoolean("isError"))
         assertEquals(listOf("voy en camino"), radio.sent)
-        radio.peers = emptyList()
+        radio.people_.clear()
         val alone = call("walkie_send", """{"text":"¿hay alguien?"}""").getJSONObject("result")
         assertTrue(alone.getBoolean("isError"))
         assertEquals("NOBODY_NEAR", alone.getJSONObject("structuredContent").getJSONObject("error").getString("code"))
@@ -74,10 +119,102 @@ class WalkieMcpTest {
     }
 
     @Test fun unknownToolMethodAndNotifications() {
-        assertEquals(-32602, call("walkie_delete").getJSONObject("error").getInt("code"))
+        assertEquals(-32602, call("walkie_record").getJSONObject("error").getInt("code"))
         assertEquals(-32601, JSONObject(mcp.answer("""{"jsonrpc":"2.0","id":2,"method":"x"}""")!!).getJSONObject("error").getInt("code"))
         assertEquals(-32700, JSONObject(mcp.answer("{")!!).getJSONObject("error").getInt("code"))
         assertNull(mcp.answer("""{"jsonrpc":"2.0","method":"notifications/initialized"}"""))
+    }
+
+    @Test fun statusShowsPeopleCodecAndCall() {
+        val s = data("walkie_status")
+        assertEquals("opus", s.getString("codec"))
+        assertEquals("everyone", s.getString("callsFrom"))
+        val mama = s.getJSONArray("people").getJSONObject(1)
+        assertEquals("Mamá", mama.getString("name")); assertEquals("Pixel 8", mama.getString("announced"))
+        assertTrue(mama.getBoolean("favorite")); assertEquals("near", mama.getString("reach"))
+        assertEquals("idle", s.getJSONObject("call").getString("state"))
+        radio.call = CallNow(CallPhase.ACTIVE, "Luis", 65, weak = true)
+        val c = data("walkie_status").getJSONObject("call")
+        assertEquals("in_call", c.getString("state")); assertEquals(65, c.getInt("seconds")); assertEquals("weak", c.getString("signal"))
+    }
+
+    @Test fun messagesNeverGiveOutAudioOrImages() {
+        val m = data("walkie_messages").getJSONArray("messages")
+        val note = m.getJSONObject(2)
+        assertEquals(12, note.getInt("voiceNoteSeconds"))
+        assertFalse(note.has("text")); assertFalse(note.toString().contains("secret-audio"))
+        assertEquals(40, m.getJSONObject(3).getJSONObject("image").getInt("kb"))
+        assertFalse(m.getJSONObject(3).toString().contains("img\""))
+        assertEquals("missed", m.getJSONObject(4).getJSONObject("call").getString("outcome"))
+    }
+
+    @Test fun callOnlyAsksThePersonOnThePhone() {
+        val r = data("walkie_call", """{"name":"mama"}""") // case and accents do not matter
+        assertEquals("waiting_for_person", r.getString("status"))
+        assertEquals("Pixel 8", (radio.asked as Person).announced)
+        assertEquals("BUSY", code("walkie_call", """{"name":"Luis"}""")) // one question at a time
+        radio.asked = null
+        assertEquals("CANNOT_CALL", code("walkie_call", """{"name":"Viejo"}"""))
+        assertEquals("NOT_FOUND", code("walkie_call", """{"name":"Pedro"}"""))
+        radio.on = false
+        assertEquals("RADIO_OFF", code("walkie_call", """{"name":"Luis"}"""))
+        assertEquals("BAD_ARGUMENTS", code("walkie_call", "{}"))
+    }
+
+    @Test fun ambiguousNamesAreRefused() {
+        radio.people_ += Person("Luisa", "Luisa")
+        assertEquals("AMBIGUOUS", code("walkie_call", """{"name":"Lu"}"""))
+        assertEquals("waiting_for_person", data("walkie_call", """{"name":"Luis"}""").getString("status")) // exact wins
+    }
+
+    @Test fun hangupEndsOrSaysThereIsNoCall() {
+        assertEquals("NO_CALL", code("walkie_hangup"))
+        radio.call = CallNow(CallPhase.INCOMING, "Luis")
+        assertTrue(data("walkie_hangup").getBoolean("ok"))
+        assertEquals(CallPhase.IDLE, radio.call.phase)
+        assertEquals("BAD_ARGUMENTS", code("walkie_hangup", """{"name":"Luis"}"""))
+    }
+
+    @Test fun contactSetsAliasAndFavourite() {
+        val r = data("walkie_contact", """{"name":"Luis","alias":"Papá","favorite":true}""")
+        assertEquals("Papá", r.getString("name")); assertTrue(r.getBoolean("favorite"))
+        assertEquals("Luis", data("walkie_contact", """{"name":"Papá","alias":""}""").getString("name")) // "" clears it
+        assertEquals("BAD_ARGUMENTS", code("walkie_contact", """{"name":"Luis"}"""))
+        assertEquals("BAD_ARGUMENTS", code("walkie_contact", """{"name":"Luis","favorite":"yes"}"""))
+        assertEquals("BAD_ARGUMENTS", code("walkie_contact", """{"name":"Luis","alias":"<>"}"""))
+    }
+
+    @Test fun callsFrom() {
+        assertEquals("favorites", data("walkie_calls_from", """{"who":"favorites"}""").getString("callsFrom"))
+        assertEquals(CallPolicy.FAVORITES, radio.callsFrom)
+        assertEquals("BAD_ARGUMENTS", code("walkie_calls_from", """{"who":"contacts"}"""))
+    }
+
+    @Test fun linkIsHonestAboutBeingApproximate() {
+        val l = data("walkie_link")
+        assertEquals("near", l.getJSONArray("people").getJSONObject(1).getString("reach"))
+        assertTrue(l.getString("note").contains("not from location"))
+        assertTrue(result("walkie_link").getJSONObject("structuredContent").has("call"))
+    }
+
+    @Test fun historyAndForgetOnlyAsks() {
+        val h = data("walkie_history")
+        assertTrue(h.getBoolean("encrypted")); assertEquals(30, h.getInt("expiryDays"))
+        assertEquals(2, h.getJSONArray("conversations").length())
+        assertEquals("NOTHING_SAVED", code("walkie_forget", """{"channel":9}"""))
+        val r = data("walkie_forget", """{"channel":3}""")
+        assertEquals("waiting_for_person", r.getString("status")); assertEquals(3, radio.asked)
+        assertEquals("BUSY", code("walkie_forget"))
+        radio.asked = null
+        assertEquals("all", data("walkie_forget").getString("what"))
+        assertEquals("BAD_ARGUMENTS", code("walkie_forget", """{"channel":0}"""))
+    }
+
+    @Test fun destructiveToolIsMarked() {
+        val tools = JSONObject(mcp.answer("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")!!).getJSONObject("result").getJSONArray("tools")
+        val marked = (0 until tools.length()).map { tools.getJSONObject(it) }
+            .filter { it.getJSONObject("annotations").getBoolean("destructiveHint") }.map { it.getString("name") }
+        assertEquals(listOf("walkie_forget"), marked)
     }
 
     @Test fun signedSessionRefusesReplays() {

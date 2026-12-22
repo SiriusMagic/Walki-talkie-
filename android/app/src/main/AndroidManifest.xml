@@ -25,6 +25,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- Solo durante una llamada en vivo: que el micrófono siga con la pantalla apagada. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
@@ -44,9 +46,10 @@
             <!-- Arka encuentra aquí el canal IPC de la app. -->
             <meta-data android:name="com.zirakusa.gatewayhub.link" android:value="${applicationId}.hublink" />
         </activity>
-        <!-- Mantiene la radio escuchando con la pantalla apagada (aviso fijo mientras está encendida). -->
+        <!-- Mantiene la radio escuchando con la pantalla apagada (aviso fijo mientras está encendida); en llamada,
+             también el micrófono. -->
         <service android:name=".net.RadioService" android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="connectedDevice|microphone" />
         <!-- El canal con Arka, solo IPC: permiso de firma, paquete de Arka, interruptor y HMAC. -->
         <provider android:name=".ipc.HubLinkProvider" android:authorities="${applicationId}.hublink"
             android:exported="true" android:permission="com.zirakusa.gatewayhub.permission.LINK" />

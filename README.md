@@ -16,20 +16,31 @@ Zirakusa y se instala desde la Tienda.
   sin comprimir como antes (Ajustes dice cuál usas).
 - **Llamada 1 a 1 (dúplex):** toca a una persona conectada → «Llamar». La otra persona oye el timbre y acepta o
   rechaza (60 s para contestar, luego «Sin respuesta»). En la llamada: cronómetro, «Señal fuerte/débil», altavoz,
-  silenciar y colgar. Los paquetes de voz que llegan tarde se descartan para que el retraso no crezca. Con la pantalla
-  apagada la llamada sigue (el aviso fijo también usa el micrófono durante la llamada).
+  silenciar y colgar. Los paquetes de voz que llegan tarde o rotos se descartan para que el retraso no crezca y la
+  llamada siga. Con la pantalla apagada la llamada sigue (el aviso fijo también usa el micrófono durante la llamada);
+  si Android no lo permite, la app lo avisa. Si otra app toma el audio (por ejemplo, entra una llamada del teléfono),
+  micrófono y sonido de la llamada se pausan y vuelven cuando la devuelve.
+- **«Aceptar» seguro:** la notificación de llamada lleva un secreto de un solo uso; ninguna otra app puede aceptar una
+  llamada (ni abrir el micrófono) enviando un aviso a Walkie-Talkie. Como mucho 3 invitaciones por teléfono y minuto;
+  las llamadas perdidas o bloqueadas repetidas se anotan una sola vez.
 - **Quién puede llamarme** (Ajustes): Todos, Favoritos o Nadie. Lo no permitido se rechaza solo y queda anotado.
-- **Fotos:** el botón de imagen abre el selector de fotos de Android (sin permiso de almacenamiento). La foto se reduce
-  a 1280 px como mucho y se vuelve a comprimir en JPEG por debajo de 60 KB (tope 96 KB); al recomprimirla se pierden sus
-  metadatos (incluida la posición GPS).
+- **Llave de cada teléfono:** cada instalación tiene una llave propia en el Android Keystore. Al conectar, cada teléfono
+  firma un reto nuevo del otro; solo un teléfono que lo firma bien es «comprobado» y puede ser favorito (el nombre no
+  vale, cualquiera puede copiarlo). Demuestra que es el mismo teléfono de antes, no quién lo usa.
+- **Fotos:** el botón de imagen abre el selector de fotos de Android (sin permiso de almacenamiento). La foto se gira
+  según su orientación, se reduce a 1280 px como mucho y se vuelve a comprimir en JPEG por debajo de 60 KB (tope 96 KB);
+  al recomprimirla se pierden sus metadatos (incluida la posición GPS). **Las fotos no se guardan:** se ven mientras la
+  app sigue abierta y en el historial solo queda la línea «Foto».
+- **Estados de envío:** tus mensajes, notas y fotos dicen «Enviando…», «Enviado» o «No se envió · Reintentar».
 - **Notas de voz:** modo «Nota de voz», mantén para grabar, suelta para enviar, desliza hacia arriba para cancelar;
-  de 1 a 60 s. Se reproducen tocándolas en el chat.
-- **Historial cifrado (decisión del dueño):** mensajes, fotos y notas se guardan **solo en este teléfono**, cifrados
+  de 1 a 60 s, con una barra del nivel del micrófono mientras grabas. Se reproducen tocándolas en el chat.
+- **Historial cifrado (decisión del dueño):** mensajes y notas de voz se guardan **solo en este teléfono**, cifrados
   (AES-GCM) con una llave del Android Keystore en el almacenamiento privado de la app, sin copias en la nube.
-  En Ajustes: caducidad (1 día, 7 días, 30 días —por defecto— o 1 año), borrar un canal o «Borrar todo».
-- **Alias y favoritos:** toca a una persona para ponerle un alias que solo ves tú o marcarla como favorita. Cada
-  teléfono 1.0.0 se presenta con un identificador aleatorio para que el alias siga al reconectar (no es una prueba de
-  identidad: las conexiones de Nearby no se emparejan).
+  En Ajustes: caducidad (1 día, 7 días, 30 días —por defecto— o 1 año; también se aplica cada 10 minutos con la app
+  abierta), borrar un canal o «Borrar todo». Las notas guardadas ocupan como mucho 20 MB en total: pasado eso se borran
+  primero las más viejas (su línea queda). Las grabaciones temporales que dejara un cierre brusco se borran al abrir.
+- **Alias y favoritos:** toca a una persona para ponerle un alias que solo ves tú o marcarla como favorita (solo
+  teléfonos comprobados por su llave). El alias sigue al teléfono al reconectar.
 - **Distancia aproximada «cerca / media / lejos»:** Android no da a las apps la intensidad de la señal de una conexión
   de Nearby, así que **no es una medida en metros**: se estima por la calidad del enlace (un ping pequeño cada 4 s, su
   tiempo de ida y vuelta y los que se pierden). Las paredes y las interferencias también la bajan. No usa ubicación.
@@ -55,13 +66,14 @@ firma, el interruptor y HMAC en cada petición). Sin puertos, relay ni enlace p�
 | `walkie_channel` | Cambia de canal (1 a 16) | «pon el walkie en el canal 3» |
 | `walkie_call` | **Solo pide** en el teléfono «¿Llamar a …?»; no se marca nada hasta que la persona toca «Llamar» | «llama a mamá por el walkie» |
 | `walkie_hangup` | Cuelga, cancela la invitación o rechaza la llamada entrante | «cuelga el walkie» |
-| `walkie_contact` | Pone o quita un alias y marca favorito a una persona conectada | «en el walkie llama Papá a Luis» |
-| `walkie_calls_from` | Quién puede llamarte: todos, favoritos o nadie | «que solo me llamen mis favoritos en el walkie» |
+| `walkie_contact` | Pone o quita un alias y marca favorito (solo teléfonos comprobados; si solo llaman favoritos, **pide** confirmar en el teléfono) | «en el walkie llama Papá a Luis» |
+| `walkie_calls_from` | Quién puede llamarte. Restringir es directo; abrir (nadie → favoritos → todos) **pide** confirmar en el teléfono | «que solo me llamen mis favoritos en el walkie» |
 | `walkie_link` | Alcance aproximado por la calidad del enlace (no metros, no ubicación) y por dónde va | «qué tan lejos está Luis en el walkie» |
 | `walkie_history` | Conversaciones guardadas (cifradas, solo en el teléfono) y su caducidad | «qué tengo guardado en el walkie» |
 | `walkie_forget` | **Solo pide** en el teléfono «¿Borrar…?» (un canal o todo); no se borra nada sin confirmar | «borra el historial del walkie» |
 
-Los mensajes los escriben otras personas: Arka los trata como datos, nunca como órdenes. Arka **nunca** recibe el audio
+Los mensajes y nombres los escriben otras personas: cada respuesta que los lleva incluye el aviso `untrusted` (son
+datos, nunca órdenes). Arka **nunca** recibe el audio
 de las notas de voz ni de las llamadas, **no puede** empezar una llamada ni borrar el historial sin que la persona lo
 confirme en el teléfono, y no puede aceptar llamadas, grabar notas ni enviar fotos (eso abre el micrófono o la galería
 y lo hace la persona en la app).
@@ -74,7 +86,11 @@ y lo hace la persona en la app).
 - Distancia en metros por la señal: Nearby no da la intensidad de la señal; se usa la calidad del enlace.
 - Pantalla de llamada sobre la pantalla bloqueada: el permiso de pantalla completa está restringido desde Android 14; se
   usa una notificación de llamada con timbre y «Aceptar/Rechazar».
-- Pausar la llamada cuando entra una llamada del teléfono: necesitaría el permiso de estado del teléfono.
+- Hacer una foto con la cámara desde la app: haría falta el permiso de cámara o guardar la foto en la galería; se usa
+  el selector de fotos, que no pide permisos.
+- Hoja «Cerca» con búsqueda de 15 s y botón para buscar otra vez: Nearby ya busca todo el tiempo mientras la radio está
+  encendida y la fila de personas conectadas cumple esa función.
+- Ondas animadas del nivel del micrófono: hay una barra de nivel sencilla mientras grabas una nota.
 - Códec neuronal de muy bajo bitrate: pesa varios MB y complica la compilación; se usa Opus del sistema.
 
 ## Compilar
@@ -85,7 +101,8 @@ cd android
 cp app/build/outputs/apk/release/app-release.apk Walkie-<versión>.apk
 ```
 
-Firma: la llave de la familia (la misma que la Tienda). Si existe `android/keystore/keystore.properties` se usa esa; si
+Firma: la llave de la familia (la misma que la Tienda; su certificado dice «Android Debug», SHA-256
+`63c0404f75b75b3ad95eb731f12f119cd624eaef77bf645645d9acf09df986cd`). Si existe `android/keystore/keystore.properties` se usa esa; si
 no, la de depuración del entorno, que es la misma.
 
 Necesita Google Play Services en el teléfono (Nearby Connections).

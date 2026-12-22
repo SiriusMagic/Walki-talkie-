@@ -19,7 +19,6 @@
     <string name="channel">Channel %1$d</string>
     <string name="channel_pick">Choose a channel</string>
     <string name="peers_none">Looking for phones on this channel…</string>
-    <string name="peers">Connected: %1$s</string>
     <string name="hearing">%1$s is talking…</string>
     <string name="talking">Talking… release to finish</string>
     <string name="hold_to_talk">Hold to talk</string>

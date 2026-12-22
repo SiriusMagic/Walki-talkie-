@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.core.graphics.scale
 import java.io.ByteArrayOutputStream
 
 /**
@@ -61,7 +62,7 @@ object Images {
 
     private fun fit(b: Bitmap, max: Int): Bitmap {
         val (w, h) = fitted(b.width, b.height, max)
-        return if (w == b.width && h == b.height) b else Bitmap.createScaledBitmap(b, w, h, true)
+        return if (w == b.width && h == b.height) b else b.scale(w, h)
     }
 
     private val QUALITIES = listOf(80, 65, 50, 40)

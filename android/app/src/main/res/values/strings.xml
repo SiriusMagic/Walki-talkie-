@@ -20,7 +20,6 @@
     <string name="channel">Canal %1$d</string>
     <string name="channel_pick">Elige un canal</string>
     <string name="peers_none">Buscando teléfonos en este canal…</string>
-    <string name="peers">Conectados: %1$s</string>
     <string name="hearing">%1$s está hablando…</string>
     <string name="talking">Hablando… suelta para terminar</string>
     <string name="hold_to_talk">Mantén pulsado para hablar</string>

@@ -19,7 +19,6 @@
     <string name="channel">Canal %1$d</string>
     <string name="channel_pick">Escolha um canal</string>
     <string name="peers_none">Procurando telefones neste canal…</string>
-    <string name="peers">Conectados: %1$s</string>
     <string name="hearing">%1$s está falando…</string>
     <string name="talking">Falando… solte para terminar</string>
     <string name="hold_to_talk">Segure para falar</string>
@@ -120,6 +119,7 @@
     <string name="mic_busy">Não foi possível abrir o microfone.</string>
     <plurals name="history_messages">
         <item quantity="one">%1$d mensagem</item>
+        <item quantity="many">%1$d mensagens</item>
         <item quantity="other">%1$d mensagens</item>
     </plurals>
 </resources>

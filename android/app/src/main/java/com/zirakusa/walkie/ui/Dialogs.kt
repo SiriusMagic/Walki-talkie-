@@ -75,11 +75,12 @@ fun SettingsDialog(settings: Settings, state: RadioState, changeLanguage: (Strin
                 Text(stringResource(R.string.calls_from), style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CallPolicy.entries.forEach { p ->
-                        FilterChip(p == state.callsFrom, { Radio.setCallsFrom(p) }, { Text(stringResource(when (p) {
+                        FilterChip(p == state.callsFrom, { Radio.chooseCallsFrom(p) }, { Text(stringResource(when (p) {
                             CallPolicy.EVERYONE -> R.string.calls_everyone; CallPolicy.FAVORITES -> R.string.calls_favorites
                             CallPolicy.NOBODY -> R.string.calls_nobody })) })
                     }
                 }
+                Text(stringResource(R.string.favorites_note), style = MaterialTheme.typography.bodySmall)
                 Text(stringResource(R.string.history), style = MaterialTheme.typography.titleSmall)
                 Text(stringResource(R.string.history_why), style = MaterialTheme.typography.bodySmall)
                 Text(stringResource(R.string.expiry), style = MaterialTheme.typography.bodyMedium)

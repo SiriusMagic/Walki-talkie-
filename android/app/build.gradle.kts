@@ -59,6 +59,8 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
+    // Reads a photo's orientation so portraits are not sent rotated.
+    implementation("androidx.exifinterface:exifinterface:1.4.2")
     // Nearby Connections: Wi-Fi Direct, Wi-Fi local y Bluetooth entre teléfonos cercanos, sin internet.
     implementation("com.google.android.gms:play-services-nearby:19.5.1")
 

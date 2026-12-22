@@ -40,9 +40,9 @@ class RadioService : Service() {
     private fun foreground(call: Boolean) {
         val device = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
         val mic = if (call && Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
-        runCatching { ServiceCompat.startForeground(this, ID, notification(), device or mic) }
-            .recoverCatching { ServiceCompat.startForeground(this, ID, notification(), device) }
-            .onFailure { stopSelf() }
+        val withMic = runCatching { ServiceCompat.startForeground(this, ID, notification(), device or mic) }
+        if (call) Radio.micKept(withMic.isSuccess || mic == 0)
+        if (withMic.isFailure) runCatching { ServiceCompat.startForeground(this, ID, notification(), device) }.onFailure { stopSelf() }
     }
 
     private fun notification(): Notification {
@@ -69,6 +69,7 @@ class RadioService : Service() {
         private const val CALL_ON = "com.zirakusa.walkie.CALL_ON"
         private const val CALL_OFF = "com.zirakusa.walkie.CALL_OFF"
         const val ACCEPT = "com.zirakusa.walkie.ACCEPT"
+        const val TOKEN = "token"
 
         fun start(context: Context) = context.startService(Intent(context, RadioService::class.java))
         fun stop(context: Context) = context.stopService(Intent(context, RadioService::class.java))
@@ -78,8 +79,11 @@ class RadioService : Service() {
             if (Radio.on) runCatching { context.startService(Intent(context, RadioService::class.java).setAction(if (on) CALL_ON else CALL_OFF)) }
         }
 
-        /** Rings for an incoming call from [who] (Accept opens the app, which opens the microphone); null stops it. */
-        fun ring(context: Context, who: String?) {
+        /**
+         * Rings for an incoming call from [who]; null stops it. «Aceptar» opens the app with [token], the one-time secret
+         * of this call ([OneTimeToken]): only this immutable PendingIntent carries it, so no other app can accept.
+         */
+        fun ring(context: Context, who: String?, token: String? = null) {
             val manager = context.getSystemService(NotificationManager::class.java)
             if (who == null) { manager.cancel(RING_ID); return }
             manager.createNotificationChannel(NotificationChannel(CALLS, context.getString(R.string.notify_calls),
@@ -88,8 +92,8 @@ class RadioService : Service() {
                     AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build())
                 enableVibration(true)
             })
-            val accept = PendingIntent.getActivity(context, 2, Intent(context, MainActivity::class.java).setAction(ACCEPT),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val accept = PendingIntent.getActivity(context, 2, Intent(context, MainActivity::class.java).setAction(ACCEPT)
+                .putExtra(TOKEN, token), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val open = PendingIntent.getActivity(context, 3, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
             val decline = PendingIntent.getService(context, 4, Intent(context, RadioService::class.java).setAction(DECLINE),
                 PendingIntent.FLAG_IMMUTABLE)
@@ -102,22 +106,20 @@ class RadioService : Service() {
         }
 
         /**
-         * Tells the person that Arka asked something only they can allow: a call to [callTo], or deleting the history
-         * of [forget] (0 = all). Tapping opens the app, where the question waits. Both null: remove it.
+         * Tells the person that Arka asked something only they can allow: [title] (a call, opening «quién puede
+         * llamarme», a favourite) or deleting the history of [forget] (0 = all). Tapping opens the app, where the
+         * question waits. Both null: remove it.
          */
-        fun ask(context: Context, callTo: String?, forget: Int?) {
+        fun ask(context: Context, title: String?, forget: Int?) {
             val manager = context.getSystemService(NotificationManager::class.java)
-            if (callTo == null && forget == null) { manager.cancel(ASK_ID); return }
+            if (title == null && forget == null) { manager.cancel(ASK_ID); return }
             manager.createNotificationChannel(NotificationChannel(ASKS, context.getString(R.string.notify_asks),
                 NotificationManager.IMPORTANCE_HIGH))
-            val title = when {
-                callTo != null -> context.getString(R.string.ask_call, callTo)
-                forget == 0 -> context.getString(R.string.ask_forget_all)
-                else -> context.getString(R.string.ask_forget_channel, forget)
-            }
+            val text = title ?: if (forget == 0) context.getString(R.string.ask_forget_all)
+                else context.getString(R.string.ask_forget_channel, forget)
             val open = PendingIntent.getActivity(context, 5, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
             manager.notify(ASK_ID, Notification.Builder(context, ASKS).setSmallIcon(R.drawable.ic_radio)
-                .setContentTitle(title).setContentText(context.getString(R.string.ask_open)).setContentIntent(open)
+                .setContentTitle(text).setContentText(context.getString(R.string.ask_open)).setContentIntent(open)
                 .setAutoCancel(true).setTimeoutAfter(60_000).build())
         }
     }

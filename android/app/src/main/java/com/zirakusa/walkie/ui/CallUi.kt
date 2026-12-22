@@ -54,6 +54,10 @@ fun CallBar(state: RadioState, canTalk: () -> Boolean, askPermissions: () -> Uni
             CallPhase.INCOMING -> stringResource(R.string.call_ringing, who)
             else -> stringResource(R.string.call_active, who, clock(state.callSeconds))
         }, style = MaterialTheme.typography.titleMedium)
+        if (state.paused) Text(stringResource(R.string.call_paused), color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodySmall)
+        if (state.micLimited) Text(stringResource(R.string.mic_limited), color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodySmall)
         if (c.phase == CallPhase.ACTIVE) Text(stringResource(if (state.weak) R.string.call_weak else R.string.call_strong),
             color = if (state.weak) MaterialTheme.colorScheme.error else Accent, style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -98,8 +102,10 @@ fun PersonDialog(endpoint: String, state: RadioState, dismiss: () -> Unit, call:
                 OutlinedTextField(alias, { alias = it.take(24) }, label = { Text(stringResource(R.string.person_alias)) }, singleLine = true)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.person_favorite), Modifier.weight(1f))
-                    Switch(c.favorite, { Radio.setContact(p.key, null, it) })
+                    Switch(c.favorite, { Radio.setContact(p.key, null, it) }, enabled = p.verified)
                 }
+                Text(stringResource(if (p.verified) R.string.person_verified else R.string.person_unverified),
+                    style = MaterialTheme.typography.bodySmall)
             }
         })
 }
@@ -112,6 +118,10 @@ fun ConfirmDialog(confirm: Confirm?, canTalk: () -> Boolean, askPermissions: () 
         is Confirm.Call -> stringResource(R.string.confirm_call, confirm.name) to stringResource(R.string.person_call)
         is Confirm.Forget -> (confirm.channel?.let { stringResource(R.string.confirm_forget_channel, it) }
             ?: stringResource(R.string.confirm_forget_all)) to stringResource(R.string.delete)
+        is Confirm.Policy -> stringResource(R.string.confirm_policy, stringResource(when (confirm.policy) {
+            CallPolicy.EVERYONE -> R.string.calls_everyone; CallPolicy.FAVORITES -> R.string.calls_favorites
+            CallPolicy.NOBODY -> R.string.calls_nobody })) to stringResource(R.string.allow)
+        is Confirm.Favorite -> stringResource(R.string.confirm_favorite, confirm.name) to stringResource(R.string.allow)
     }
     AlertDialog({ Radio.confirmed(false) },
         confirmButton = {

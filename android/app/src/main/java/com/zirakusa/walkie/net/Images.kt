@@ -3,8 +3,10 @@ package com.zirakusa.walkie.net
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
 import androidx.core.graphics.scale
+import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayOutputStream
 
 /**
@@ -24,6 +26,10 @@ object Images {
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, MAX_SIDE) }
         var bmp = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
+        val orientation = context.contentResolver.openInputStream(uri)?.use {
+            runCatching { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }.getOrNull()
+        } ?: ExifInterface.ORIENTATION_NORMAL
+        bmp = upright(bmp, orientation)
         var side = MAX_SIDE
         while (side >= 240) {
             bmp = fit(bmp, side)
@@ -58,6 +64,26 @@ object Images {
         val long = maxOf(width, height)
         if (long <= max) return width to height
         return (width.toLong() * max / long).toInt().coerceAtLeast(1) to (height.toLong() * max / long).toInt().coerceAtLeast(1)
+    }
+
+    /** Degrees to turn and whether to mirror, for an EXIF orientation (1–8); anything else: as it is. Pure. */
+    fun turn(orientation: Int): Pair<Int, Boolean> = when (orientation) {
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> 0 to true
+        ExifInterface.ORIENTATION_ROTATE_180 -> 180 to false
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> 180 to true
+        ExifInterface.ORIENTATION_TRANSPOSE -> 90 to true
+        ExifInterface.ORIENTATION_ROTATE_90 -> 90 to false
+        ExifInterface.ORIENTATION_TRANSVERSE -> 270 to true
+        ExifInterface.ORIENTATION_ROTATE_270 -> 270 to false
+        else -> 0 to false
+    }
+
+    /** The picture as the camera meant it (re-encoding drops the EXIF tag, so the turn must be applied first). */
+    private fun upright(b: Bitmap, orientation: Int): Bitmap {
+        val (degrees, mirror) = turn(orientation)
+        if (degrees == 0 && !mirror) return b
+        val m = Matrix().apply { if (mirror) postScale(-1f, 1f); postRotate(degrees.toFloat()) }
+        return Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true)
     }
 
     private fun fit(b: Bitmap, max: Int): Bitmap {

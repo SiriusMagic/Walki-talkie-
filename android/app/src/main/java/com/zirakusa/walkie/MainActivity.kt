@@ -62,9 +62,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); answer(intent) }
 
-    /** «Aceptar» in the ringing notification: the app is now on screen, so the microphone may open. */
+    /**
+     * «Aceptar» in the ringing notification: the app is now on screen, so the microphone may open. This activity is
+     * exported (launcher), so it accepts only with the call's one-time token from the app's own PendingIntent; an
+     * intent from anywhere else is ignored. It handles no other action.
+     */
     private fun answer(intent: Intent?) {
-        if (intent?.action == RadioService.ACCEPT && missing(listOf(Needs.MIC)).isEmpty()) Radio.accept()
+        if (intent?.action != RadioService.ACCEPT) return
+        val token = runCatching { intent.getStringExtra(RadioService.TOKEN) }.getOrNull()
+        intent.removeExtra(RadioService.TOKEN)
+        if (missing(listOf(Needs.MIC)).isEmpty()) Radio.acceptWith(token)
     }
 
     private fun missing(perms: List<String>) =

@@ -28,12 +28,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** A connected phone: its announced [name], what it told in [Hello] (nothing for 0.1.0), and how the link goes. */
 data class Peer(val name: String, val device: String = "", val opus: Boolean = false, val calls: CallPolicy? = null,
     val app: Int = 1, val link: LinkStats = LinkStats()) {
+    /** It proved its key ([Identity]): [device] is that key's fingerprint. */
+    val verified get() = device.isNotEmpty()
     val key get() = Contacts.key(device, name)
     /** Runs 1.0.0 or later: calls, images and voice notes. */
     val modern get() = app >= Packet.APP
@@ -44,6 +49,8 @@ sealed interface Confirm {
     val at: Long
     data class Call(val endpoint: String, val name: String, override val at: Long) : Confirm
     data class Forget(val channel: Int?, override val at: Long) : Confirm
+    data class Policy(val policy: CallPolicy, override val at: Long) : Confirm
+    data class Favorite(val key: String, val name: String, override val at: Long) : Confirm
 }
 
 /** What the screen shows. */
@@ -52,7 +59,8 @@ data class RadioState(val on: Boolean = false, val channel: Int = Channels.FIRST
     val hearing: String? = null, val error: String? = null, val call: CallState = CallState(), val callSeconds: Int = 0,
     val weak: Boolean = false, val speaker: Boolean = false, val muted: Boolean = false, val confirm: Confirm? = null,
     val contacts: Contacts = Contacts(), val callsFrom: CallPolicy = CallPolicy.EVERYONE,
-    val expiryDays: Int = History.DEFAULT_EXPIRY, val saved: Int = 0)
+    val expiryDays: Int = History.DEFAULT_EXPIRY, val saved: Int = 0, val paused: Boolean = false,
+    val micLimited: Boolean = false)
 
 /**
  * The radio: Nearby Connections with the P2P_CLUSTER strategy (Bluetooth, BLE, Wi-Fi Direct or the local Wi-Fi,
@@ -69,13 +77,25 @@ object Radio : WalkieControl {
     private var settings: Settings? = null
     private var history: History? = null
     private val talkingNow = AtomicBoolean(false)
-    private val io = Executors.newCachedThreadPool()
+    // Bounded: a flood of packets from a peer cannot pile up threads or memory.
+    private val io = ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, LinkedBlockingQueue(256), ThreadPoolExecutor.DiscardOldestPolicy())
+    private val streams = ThreadPoolExecutor(0, 3, 30, TimeUnit.SECONDS, SynchronousQueue())
     private val clock = Executors.newSingleThreadScheduledExecutor()
     private val strategy = Strategy.P2P_CLUSTER
     private val calls = CallBook { UUID.randomUUID().toString() }
     private var audio: CallAudio? = null
     private val window = SendWindow()
     private val pings = HashMap<String, Long>()
+    private var identity: Identity? = null
+    private val challenges = HashMap<String, ByteArray>() // the challenge sent to each endpoint on this connection
+    private val keys = HashMap<String, java.security.PublicKey>() // the key each endpoint claimed in its hello
+    private val acceptToken = OneTimeToken()
+    private val invites = RateLimit(3, 60_000)
+    // Photos stay in memory for this session only (owner's decision: only messages and voice notes are saved).
+    private val photos = object : LinkedHashMap<String, ByteArray>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>) = size > MAX_PHOTOS
+    }
+    private var lastPrune = 0L
 
     /** Loads the settings and the history; safe to call more than once (the IPC provider may start first). */
     @Synchronized fun init(context: Context) {
@@ -83,6 +103,8 @@ object Radio : WalkieControl {
         val app = context.applicationContext
         appContext = app
         val s = Settings(app).also { settings = it }
+        Notes.sweep(app.cacheDir)
+        identity = runCatching { Identity.keystore() }.getOrNull()
         history = runCatching { History(java.io.File(app.noBackupFilesDir, "history"), Sealer.keystore()) }.getOrNull()
             ?.apply { expiryDays = s.expiryDays }
         _state.update { it.copy(contacts = s.contacts, callsFrom = s.callsFrom, expiryDays = s.expiryDays) }
@@ -150,8 +172,9 @@ object Radio : WalkieControl {
         val ids = _state.value.peers.keys.toList()
         val clean = Packet.clean(text)
         when { !on -> return Sent.OFF; clean.isEmpty() -> return Sent.EMPTY; ids.isEmpty() -> return Sent.ALONE }
-        client?.sendPayload(ids, Payload.fromBytes(Packet.message(clean)))
-        add(ChatLine(now(), name, clean, mine = true))
+        val line = ChatLine(now(), name, clean, mine = true, id = UUID.randomUUID().toString(), state = Delivery.SENDING)
+        add(line)
+        deliver(ids, Packet.message(clean), line)
         return Sent.OK
     }
 
@@ -159,17 +182,55 @@ object Radio : WalkieControl {
     fun sendMedia(media: MediaPacket): Sent {
         val ids = _state.value.peers.filterValues { it.modern }.keys.toList()
         when { !on -> return Sent.OFF; ids.isEmpty() -> return Sent.ALONE }
-        client?.sendPayload(ids, Payload.fromBytes(media.encode()))
-        add(mediaLine(media, name, "", mine = true))
+        val line = mediaLine(media, name, "", mine = true)
+        add(line)
+        deliver(ids, media.encode(), line)
         return Sent.OK
     }
 
-    /** The plain bytes of a saved image or note, for this screen only. */
-    fun attachment(id: String): ByteArray? = history?.attachment(id)
+    /** The plain bytes of a photo (memory, this session) or a saved note, for this screen only. */
+    fun attachment(id: String): ByteArray? =
+        if (id.startsWith(MEM)) synchronized(photos) { photos[id] } else history?.attachment(id)
 
-    private fun mediaLine(m: MediaPacket, from: String, fromId: String, mine: Boolean) =
-        ChatLine(now(), from, "", mine, m.seconds, if (m.note) Kind.NOTE else Kind.IMAGE, fromId,
-            history?.attach(m.data), m.data.size)
+    /** A note is sealed into the history; a photo only kept in memory (its line says «Foto»). */
+    private fun mediaLine(m: MediaPacket, from: String, fromId: String, mine: Boolean): ChatLine {
+        val file = if (m.note) history?.attach(m.data)
+            else (MEM + UUID.randomUUID()).also { synchronized(photos) { photos[it] = m.data } }
+        return ChatLine(now(), from, "", mine, m.seconds, if (m.note) Kind.NOTE else Kind.IMAGE, fromId, file, m.data.size,
+            id = if (mine) UUID.randomUUID().toString() else "", state = if (mine) Delivery.SENDING else Delivery.NONE)
+    }
+
+    /** Hands [bytes] to Nearby and follows the line [line] to «enviado» or «fallido». */
+    private fun deliver(ids: List<String>, bytes: ByteArray, line: ChatLine) {
+        val ch = _state.value.channel
+        val c = client ?: return setDelivery(ch, line.id, Delivery.FAILED)
+        c.sendPayload(ids, Payload.fromBytes(bytes))
+            .addOnSuccessListener { setDelivery(ch, line.id, Delivery.SENT) }
+            .addOnFailureListener { setDelivery(ch, line.id, Delivery.FAILED) }
+    }
+
+    private fun setDelivery(channel: Int, id: String, state: Delivery) {
+        if (channel == _state.value.channel) _state.update { s -> s.copy(lines = s.lines.map { if (it.id == id) it.copy(state = state) else it }) }
+        io.execute { runCatching { history?.update(channel, id, state) } }
+    }
+
+    /** «Reintentar» on a failed text, note or photo: sent again to whoever is connected now. */
+    fun retry(id: String): Sent {
+        val line = _state.value.lines.firstOrNull { it.id == id && it.mine && it.state == Delivery.FAILED } ?: return Sent.EMPTY
+        val bytes = when (line.kind) {
+            Kind.TEXT -> Packet.message(line.text)
+            Kind.NOTE -> line.file?.let(::attachment)?.let { MediaPacket(true, noteMime(it), line.voiceSeconds, it).encode() }
+            Kind.IMAGE -> line.file?.let(::attachment)?.let { MediaPacket(false, "image/jpeg", 0, it).encode() }
+            else -> null
+        } ?: return Sent.EMPTY
+        val ids = _state.value.peers.filterValues { line.kind == Kind.TEXT || it.modern }.keys.toList()
+        when { !on -> return Sent.OFF; ids.isEmpty() -> return Sent.ALONE }
+        setDelivery(_state.value.channel, id, Delivery.SENDING)
+        deliver(ids, bytes, line)
+        return Sent.OK
+    }
+
+    private fun noteMime(b: ByteArray) = if (b.size > 4 && String(b, 0, 4, Charsets.ISO_8859_1) == "OggS") "audio/ogg" else "audio/mp4"
 
     /** Push-to-talk pressed: streams the microphone to everyone until [release]. False when nobody can hear. */
     fun talk(): Boolean {
@@ -182,13 +243,13 @@ object Radio : WalkieControl {
         val pipe = ParcelFileDescriptor.createPipe()
         c.sendPayload(ids, Payload.fromStream(pipe[0]))
         _state.update { it.copy(talking = true) }
-        io.execute {
+        Thread({
             val seconds = runCatching { Voice.record(ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]), header, opus) { talkingNow.get() } }
                 .getOrDefault(0)
             talkingNow.set(false)
             _state.update { it.copy(talking = false) }
             if (seconds > 0) add(ChatLine(now(), name, "", mine = true, voiceSeconds = seconds))
-        }
+        }, "talk").start()
         return true
     }
 
@@ -206,8 +267,15 @@ object Radio : WalkieControl {
         return true
     }
 
-    /** The person accepted the incoming call. The caller checked RECORD_AUDIO. */
+    /** «Aceptar» from the notification: only with this call's one-time token (see [OneTimeToken]). */
+    fun acceptWith(token: String?) { if (calls.state.phase == CallPhase.INCOMING && acceptToken.use(token)) accept() }
+
+    /** Microphone service during the call: false = Android refused it, so the call may stop with the screen off. */
+    fun micKept(ok: Boolean) = _state.update { it.copy(micLimited = !ok) }
+
+    /** The person accepted the incoming call on the screen. The caller checked RECORD_AUDIO. */
     fun accept() {
+        acceptToken.clear()
         val step = synchronized(calls) { calls.accept(now()) }
         if (step.send.isEmpty()) return
         appContext?.let { RadioService.callMode(it, true); RadioService.ring(it, null) }
@@ -230,12 +298,14 @@ object Radio : WalkieControl {
         if (s.phase == CallPhase.ACTIVE && audio == null) startAudio(s.peer)
         step.ended?.let { e ->
             stopAudio()
+            acceptToken.clear()
             appContext?.let { RadioService.ring(it, null); RadioService.callMode(it, false) }
             val p = _state.value.peers[e.peer]
             add(ChatLine(now(), e.name, e.end.code, mine = e.outgoing, voiceSeconds = e.seconds, kind = Kind.CALL,
                 fromId = p?.key ?: Contacts.key("", e.name)))
         }
-        if (s.phase == CallPhase.INCOMING && step.ended == null) appContext?.let { RadioService.ring(it, display(s.peer, s.name)) }
+        if (s.phase == CallPhase.INCOMING && step.ended == null && _state.value.call.phase != CallPhase.INCOMING)
+            appContext?.let { RadioService.ring(it, display(s.peer, s.name), acceptToken.issue()) }
         _state.update { it.copy(call = s, callSeconds = calls.seconds(now())) }
     }
 
@@ -250,32 +320,51 @@ object Radio : WalkieControl {
                 window.sent(payload.id)
                 c.sendPayload(endpoint, payload)
             }
-        }.also { it.start(); it.setSpeaker(_state.value.speaker) }
+        }.also { a ->
+            a.onPause = { p -> _state.update { it.copy(paused = p) } }
+            a.start(); a.setSpeaker(_state.value.speaker)
+        }
         _state.update { it.copy(muted = false) }
     }
 
-    private fun stopAudio() { audio?.stop(); audio = null; window.clear(); _state.update { it.copy(weak = false, muted = false) } }
+    private fun stopAudio() {
+        audio?.stop(); audio = null; window.clear()
+        _state.update { it.copy(weak = false, muted = false, paused = false, micLimited = false) }
+    }
 
     // ---- Things only the person may allow (Arka asks, the phone confirms) ----
 
     override fun askCall(person: Person): Reply {
         val s = _state.value
-        if (!s.on) return Reply.OFF
-        if (calls.state.phase != CallPhase.IDLE || s.confirm != null) return Reply.BUSY
-        val endpoint = s.peers.entries.firstOrNull { it.value.name == person.announced }?.key ?: return Reply.CANNOT_CALL
-        if (s.peers[endpoint]?.modern != true) return Reply.CANNOT_CALL
-        _state.update { it.copy(confirm = Confirm.Call(endpoint, person.name, now())) }
-        appContext?.let { RadioService.ask(it, person.name, null) }
+        val endpoint = s.peers.entries.firstOrNull { it.value.name == person.announced }?.key
+        val d = Asks.call(s.on, calls.state.phase == CallPhase.IDLE, s.confirm != null, endpoint != null,
+            endpoint?.let { s.peers[it]?.modern } == true)
+        if (d != Decision.ASK) return reply(d)
+        ask(Confirm.Call(endpoint!!, person.name, now()))
         return Reply.WAITING
     }
 
     override fun askForget(channel: Int?): Reply {
-        if (_state.value.confirm != null) return Reply.BUSY
-        val saved = conversations
-        if (saved.isEmpty() || (channel != null && saved.none { it.channel == channel })) return Reply.EMPTY
-        _state.update { it.copy(confirm = Confirm.Forget(channel, now())) }
-        appContext?.let { RadioService.ask(it, null, channel ?: 0) }
+        val d = Asks.forget(_state.value.confirm != null, conversations.map { it.channel }.toSet(), channel)
+        if (d != Decision.ASK) return reply(d)
+        ask(Confirm.Forget(channel, now()))
         return Reply.WAITING
+    }
+
+    private fun ask(c: Confirm) {
+        _state.update { it.copy(confirm = c) }
+        val app = appContext ?: return
+        when (c) {
+            is Confirm.Call -> RadioService.ask(app, app.getString(com.zirakusa.walkie.R.string.ask_call, c.name), null)
+            is Confirm.Forget -> RadioService.ask(app, null, c.channel ?: 0)
+            is Confirm.Policy -> RadioService.ask(app, app.getString(com.zirakusa.walkie.R.string.ask_policy), null)
+            is Confirm.Favorite -> RadioService.ask(app, app.getString(com.zirakusa.walkie.R.string.ask_favorite, c.name), null)
+        }
+    }
+
+    private fun reply(d: Decision) = when (d) {
+        Decision.DIRECT -> Reply.OK; Decision.ASK -> Reply.WAITING; Decision.BUSY -> Reply.BUSY; Decision.OFF -> Reply.OFF
+        Decision.CANNOT -> Reply.CANNOT_CALL; Decision.EMPTY -> Reply.EMPTY
     }
 
     /** The person answered the confirmation; [yes] does it (a call needs RECORD_AUDIO, checked by the caller). */
@@ -287,6 +376,8 @@ object Radio : WalkieControl {
         when (c) {
             is Confirm.Call -> dial(c.endpoint)
             is Confirm.Forget -> if (c.channel == null) forgetAll() else forget(c.channel)
+            is Confirm.Policy -> chooseCallsFrom(c.policy)
+            is Confirm.Favorite -> setContact(c.key, null, true)
         }
     }
 
@@ -308,25 +399,53 @@ object Radio : WalkieControl {
         load(_state.value.channel)
     }
 
-    override fun contact(person: Person, alias: String?, favorite: Boolean?) {
-        val p = _state.value.peers.values.firstOrNull { it.name == person.announced } ?: return
-        setContact(p.key, alias, favorite)
+    /** From Arka: an alias is direct; a favourite goes through [Asks.favorite]. */
+    override fun contact(person: Person, alias: String?, favorite: Boolean?): Reply {
+        val st = _state.value
+        val p = st.peers.values.firstOrNull { it.name == person.announced } ?: return Reply.CANNOT_CALL
+        val fav = when (favorite) {
+            null -> Decision.DIRECT
+            else -> Asks.favorite(favorite, st.callsFrom, p.verified, st.confirm != null)
+        }
+        if (fav == Decision.CANNOT || fav == Decision.BUSY) return reply(fav)
+        setContact(p.key, alias, if (fav == Decision.DIRECT) favorite else null)
+        if (fav == Decision.ASK) { ask(Confirm.Favorite(p.key, person.name, now())); return Reply.WAITING }
+        return Reply.OK
     }
 
+    /** The person's own change on the screen (aliases, favourites of phones that proved their key). */
     fun setContact(key: String, alias: String?, favorite: Boolean?) {
         val s = settings ?: return
         s.contacts = s.contacts.with(key, alias, favorite)
         _state.update { it.copy(contacts = s.contacts) }
     }
 
-    override fun setCallsFrom(policy: CallPolicy) {
-        settings?.callsFrom = policy
-        _state.update { it.copy(callsFrom = policy) }
-        val ids = _state.value.peers.keys.toList()
-        if (ids.isNotEmpty()) client?.sendPayload(ids, Payload.fromBytes(Packet.hello(hello())))
+    /** From Arka: tightening is direct, opening it up asks the person on the phone ([Asks.policy]). */
+    override fun setCallsFrom(policy: CallPolicy): Reply {
+        val d = Asks.policy(_state.value.callsFrom, policy, _state.value.confirm != null)
+        when (d) {
+            Decision.DIRECT -> chooseCallsFrom(policy)
+            Decision.ASK -> ask(Confirm.Policy(policy, now()))
+            else -> Unit
+        }
+        return reply(d)
     }
 
-    private fun hello() = Hello(settings?.device.orEmpty(), Opus.canDecode, _state.value.callsFrom, Packet.APP)
+    /** The person chose «quién puede llamarme» on the screen. */
+    fun chooseCallsFrom(policy: CallPolicy) {
+        settings?.callsFrom = policy
+        _state.update { it.copy(callsFrom = policy) }
+        _state.value.peers.keys.forEach { sendHello(it) }
+    }
+
+    private fun sendHello(endpoint: String) {
+        val me = identity ?: return
+        val challenge = synchronized(challenges) { challenges.getOrPut(endpoint) { Identity.challenge() } }
+        val h = Hello(me.publicBase64, java.util.Base64.getEncoder().encodeToString(challenge), Opus.canDecode,
+            _state.value.callsFrom, Packet.APP)
+        client?.sendPayload(endpoint, Payload.fromBytes(Packet.hello(h)))
+    }
+
 
     private fun load(channel: Int) {
         val lines = history?.load(channel).orEmpty().takeLast(MAX_LINES)
@@ -337,6 +456,7 @@ object Radio : WalkieControl {
     private fun refreshSaved() = _state.update { it.copy(saved = history?.conversations()?.sumOf { c -> c.messages } ?: 0) }
 
     private fun add(line: ChatLine) {
+        if (Flood.repeated(_state.value.lines.lastOrNull(), line)) return // the same missed/blocked call again
         val ch = _state.value.channel
         _state.update { it.copy(lines = (it.lines + line).takeLast(MAX_LINES)) }
         io.execute { runCatching { history?.add(ch, line) }; refreshSaved() }
@@ -349,6 +469,13 @@ object Radio : WalkieControl {
         val step = synchronized(calls) { calls.tick(t) }
         if (step.send.isNotEmpty() || step.ended != null) apply(step)
         _state.value.confirm?.let { c -> if (t - c.at > CONFIRM_MS) confirmed(false) }
+        if (t - lastPrune > PRUNE_MS) { // the expiry also runs while the app stays open
+            lastPrune = t
+            io.execute { runCatching { history?.prune() }; val ch = _state.value.channel
+                val kept = history?.load(ch)?.takeLast(MAX_LINES)
+                if (kept != null && kept.size < _state.value.lines.size) _state.update { it.copy(lines = kept) }
+                refreshSaved() }
+        }
         _state.update { it.copy(callSeconds = calls.seconds(t), weak = audio?.weak == true) }
     }
 
@@ -372,6 +499,7 @@ object Radio : WalkieControl {
         client?.apply { stopAdvertising(); stopDiscovery(); stopAllEndpoints() }
         client = null
         synchronized(pings) { pings.clear() }
+        synchronized(challenges) { challenges.clear(); keys.clear() }
     }
 
     private fun failed(e: Exception) = _state.update { it.copy(error = e.message ?: e.javaClass.simpleName) }
@@ -395,7 +523,7 @@ object Radio : WalkieControl {
             val who = synchronized(pending) { pending.remove(id) } ?: return
             if (!result.status.isSuccess) return
             _state.update { it.copy(peers = it.peers + (id to Peer(who))) }
-            client?.sendPayload(id, Payload.fromBytes(Packet.hello(hello())))
+            sendHello(id)
         }
         override fun onBandwidthChanged(id: String, info: BandwidthInfo) = _state.update {
             val p = it.peers[id] ?: return@update it
@@ -405,6 +533,7 @@ object Radio : WalkieControl {
             val step = synchronized(calls) { calls.lost(id, now()) }
             if (step.ended != null) apply(step)
             synchronized(pings) { pings.remove(id) }
+            synchronized(challenges) { challenges.remove(id); keys.remove(id) }
             _state.update { it.copy(peers = it.peers - id) }
         }
     }
@@ -416,7 +545,9 @@ object Radio : WalkieControl {
                 Payload.Type.BYTES -> received(id, peer, Packet.read(payload.asBytes()))
                 Payload.Type.STREAM -> payload.asStream()?.asInputStream()?.let { input ->
                     if (calls.state.phase != CallPhase.IDLE) runCatching { input.close() } // no push-to-talk over a call
-                    else io.execute { hear(peer, input) }
+                    else try { streams.execute { hear(peer, input) } } catch (_: java.util.concurrent.RejectedExecutionException) {
+                        runCatching { input.close() } // already playing three turns
+                    }
                 }
                 else -> payload.close()
             }
@@ -430,10 +561,25 @@ object Radio : WalkieControl {
         when (packet) {
             null -> Unit
             is Incoming.Text -> add(ChatLine(now(), peer.name, packet.text, mine = false, fromId = peer.key))
-            is Incoming.Hi -> _state.update {
-                val p = it.peers[id] ?: return@update it
+            is Incoming.Hi -> {
                 val h = packet.hello
-                it.copy(peers = it.peers + (id to p.copy(device = h.device, opus = h.opus, calls = h.calls, app = h.app)))
+                _state.update {
+                    val p = it.peers[id] ?: return@update it
+                    it.copy(peers = it.peers + (id to p.copy(opus = h.opus, calls = h.calls, app = h.app)))
+                }
+                // Remember the key it claims and prove ours by signing its challenge; it is trusted only after its proof.
+                Identity.publicKey(h.pub)?.let { k -> synchronized(challenges) { keys[id] = k } }
+                val challenge = runCatching { java.util.Base64.getDecoder().decode(h.challenge) }.getOrNull()
+                val me = identity
+                if (me != null && challenge != null && challenge.size == Identity.CHALLENGE)
+                    runCatching { me.sign(challenge) }.getOrNull()?.let { client?.sendPayload(id, Payload.fromBytes(Packet.proof(it))) }
+            }
+            is Incoming.Proof -> {
+                val (key, mine) = synchronized(challenges) { keys[id] to challenges[id] }
+                if (key != null && mine != null && Identity.verify(key, mine, packet.signature)) _state.update {
+                    val p = it.peers[id] ?: return@update it
+                    it.copy(peers = it.peers + (id to p.copy(device = Identity.fingerprint(key.encoded))))
+                }
             }
             is Incoming.Ping -> client?.sendPayload(id, Payload.fromBytes(Packet.pong(packet.n)))
             is Incoming.Pong -> {
@@ -444,6 +590,8 @@ object Radio : WalkieControl {
                 }
             }
             is Incoming.Call -> {
+                // At most a few invitations per phone and minute; more are dropped without ringing or logging.
+                if (packet.msg.op == CallOp.INVITE && !invites.allow(peer.key, now())) return
                 val s = _state.value
                 val allowed = s.contacts.mayCall(peer.key, s.callsFrom)
                 val step = synchronized(calls) { calls.received(id, peer.name, packet.msg, allowed, now()) }
@@ -466,6 +614,9 @@ object Radio : WalkieControl {
     }
 
     const val MAX_LINES = 200
+    private const val MAX_PHOTOS = 30
+    private const val MEM = "mem:"
+    private const val PRUNE_MS = 10 * 60_000L
     private const val PING_S = 4L
     private const val CONFIRM_MS = 60_000L
 }

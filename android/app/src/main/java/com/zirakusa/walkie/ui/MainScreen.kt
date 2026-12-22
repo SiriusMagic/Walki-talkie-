@@ -39,6 +39,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -48,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -68,6 +70,7 @@ import com.zirakusa.walkie.ipc.Sent
 import com.zirakusa.walkie.net.CallEnd
 import com.zirakusa.walkie.net.CallPhase
 import com.zirakusa.walkie.net.ChatLine
+import com.zirakusa.walkie.net.Delivery
 import com.zirakusa.walkie.net.Images
 import com.zirakusa.walkie.net.Kind
 import com.zirakusa.walkie.net.Link
@@ -77,6 +80,7 @@ import com.zirakusa.walkie.net.Radio
 import com.zirakusa.walkie.net.RadioService
 import com.zirakusa.walkie.net.Reach
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -153,7 +157,7 @@ fun MainScreen(settings: Settings, canRadio: () -> Boolean, canTalk: () -> Boole
             FilterChip(noteMode, { noteMode = true }, { Text(stringResource(R.string.mode_note)) })
         }
         val busy = state.call.phase != CallPhase.IDLE
-        if (noteMode) NoteButton(Modifier.align(Alignment.CenterHorizontally),
+        if (noteMode) NoteButton(Modifier.align(Alignment.CenterHorizontally), level = notes::level,
             start = {
                 when {
                     !state.on -> { say(R.string.off_first); false }
@@ -213,8 +217,10 @@ private fun Talk(talking: Boolean, modifier: Modifier, press: () -> Boolean) = C
 
 /** The voice-note button: hold to record, release to send, slide up to cancel. */
 @Composable
-private fun NoteButton(modifier: Modifier, start: () -> Boolean, stop: (cancel: Boolean) -> Unit) {
+private fun NoteButton(modifier: Modifier, level: () -> Float, start: () -> Boolean, stop: (cancel: Boolean) -> Unit) {
     var recording by remember { mutableStateOf(false) }
+    var volume by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(recording) { while (recording) { volume = level(); delay(100) }; volume = 0f }
     var cancelling by remember { mutableStateOf(false) }
     val slide = with(LocalDensity.current) { 80.dp.toPx() }
     Column(modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -235,6 +241,7 @@ private fun NoteButton(modifier: Modifier, start: () -> Boolean, stop: (cancel: 
             }, contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.Mic, stringResource(R.string.mode_note), Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onPrimary)
         }
+        if (recording) LinearProgressIndicator({ volume }, Modifier.widthIn(max = 160.dp).padding(top = 4.dp), color = Talk)
         Text(stringResource(when { !recording -> R.string.hold_to_record; cancelling -> R.string.recording_cancel; else -> R.string.recording }),
             style = MaterialTheme.typography.bodySmall)
     }
@@ -269,9 +276,23 @@ private fun Chat(lines: List<ChatLine>, modifier: Modifier, view: (String) -> Un
                         }
                         Kind.IMAGE -> Thumb(line) { line.file?.let(view) }
                     }
+                    if (line.mine) Delivered(line)
                 }
             }
         }
+    }
+}
+
+/** «Enviando… / Enviado / No se envió · Reintentar» under this phone's texts, notes and photos. */
+@Composable
+private fun Delivered(line: ChatLine) {
+    val small = MaterialTheme.typography.labelSmall
+    when (line.state) {
+        Delivery.SENDING -> Text(stringResource(R.string.sending), style = small)
+        Delivery.SENT -> Text(stringResource(R.string.sent), style = small)
+        Delivery.FAILED -> Text(stringResource(R.string.failed_retry), style = small, color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.clickable { Radio.retry(line.id) })
+        Delivery.NONE -> Unit
     }
 }
 

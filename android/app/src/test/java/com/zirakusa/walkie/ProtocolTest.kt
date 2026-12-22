@@ -8,6 +8,7 @@ import com.zirakusa.walkie.net.Hello
 import com.zirakusa.walkie.net.Images
 import com.zirakusa.walkie.net.Incoming
 import com.zirakusa.walkie.net.MediaPacket
+import com.zirakusa.walkie.net.NEARBY_MAX_BYTES
 import com.zirakusa.walkie.net.Notes
 import com.zirakusa.walkie.net.Opus
 import com.zirakusa.walkie.net.Packet
@@ -24,11 +25,12 @@ import java.nio.ByteOrder
 
 class ProtocolTest {
     @Test fun helloRoundTripsAndIsCleaned() {
-        val h = Hello("abc-123", opus = true, calls = CallPolicy.FAVORITES, app = 2)
+        val h = Hello("TUZ3+/=", "YWJj", opus = true, calls = CallPolicy.FAVORITES, app = 2)
         assertEquals(Incoming.Hi(h), Packet.read(Packet.hello(h)))
-        val evil = """{"v":1,"t":"hello","id":"a b<script>","calls":"admin","app":5000}""".toByteArray()
+        val evil = """{"v":1,"t":"hello","pub":"a b<script>","calls":"admin","app":5000}""".toByteArray()
         val got = (Packet.read(evil) as Incoming.Hi).hello
-        assertEquals("abscript", got.device); assertEquals(CallPolicy.NOBODY, got.calls); assertEquals(99, got.app)
+        assertEquals("abscript", got.pub); assertEquals(CallPolicy.NOBODY, got.calls); assertEquals(99, got.app)
+        assertEquals(Incoming.Proof(byteArrayOf(1, 2, 3)), Packet.read(Packet.proof(byteArrayOf(1, 2, 3))))
     }
 
     @Test fun callMessagesRoundTripAndUnknownOpsAreRefused() {
@@ -65,6 +67,14 @@ class ProtocolTest {
         assertNull(Packet.read(note.copy(mime = "audio/x-anything").encode()))
         assertNull(Packet.read(note.copy(data = ByteArray(0)).encode()))
         assertNull(Packet.read(byteArrayOf(MediaPacket.TAG, 'N'.code.toByte(), 0x7f, 0x7f)))
+        assertNull(Packet.read(ByteArray(Packet.MAX_PACKET + 1) { MediaPacket.TAG })) // too big: dropped before parsing
+    }
+
+    @Test fun mediaAlwaysFitsOneNearbyPayload() {
+        // ConnectionsClient.MAX_BYTES_DATA_SIZE read from play-services-nearby 19.5.1 with javap: 1047552.
+        assertEquals(1_047_552, NEARBY_MAX_BYTES)
+        assertTrue(Packet.MAX_PACKET < NEARBY_MAX_BYTES)
+        assertTrue(MediaPacket(true, "audio/ogg", 60, ByteArray(MediaPacket.MAX_NOTE)).encode().size <= Packet.MAX_PACKET)
     }
 
     @Test fun oldTextPacketsStillWork() {
@@ -102,6 +112,14 @@ class ProtocolTest {
         assertEquals(720 to 1280, Images.fitted(1080, 1920, 1280))
         assertEquals(100 to 50, Images.fitted(100, 50, 1280))
         assertTrue(Images.TARGET <= MediaPacket.MAX_IMAGE)
+    }
+
+    @Test fun exifOrientationTurnsPortraitsUpright() {
+        assertEquals(0 to false, Images.turn(1))
+        assertEquals(90 to false, Images.turn(6)) // the usual portrait from a phone camera
+        assertEquals(180 to false, Images.turn(3)); assertEquals(270 to false, Images.turn(8))
+        assertEquals(0 to true, Images.turn(2)); assertEquals(90 to true, Images.turn(5)); assertEquals(270 to true, Images.turn(7))
+        assertEquals(0 to false, Images.turn(99))
     }
 
     @Test fun noteLength() {

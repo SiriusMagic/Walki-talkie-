@@ -13,7 +13,10 @@ enum class Kind { TEXT, VOICE, NOTE, IMAGE, CALL }
  */
 data class ChatLine(val at: Long, val from: String, val text: String, val mine: Boolean, val voiceSeconds: Int = 0,
     val kind: Kind = if (voiceSeconds > 0) Kind.VOICE else Kind.TEXT, val fromId: String = "", val file: String? = null,
-    val bytes: Int = 0)
+    val bytes: Int = 0, val id: String = "", val state: Delivery = Delivery.NONE)
+
+/** What happened to a text, note or photo this phone sent: on its way, handed to the radio, or failed (retry). */
+enum class Delivery { NONE, SENDING, SENT, FAILED }
 
 /** Who may call this phone. */
 enum class CallPolicy(val code: String) {
@@ -21,8 +24,11 @@ enum class CallPolicy(val code: String) {
     companion object { fun of(code: String?) = entries.firstOrNull { it.code == code } }
 }
 
-/** What each phone says about itself right after connecting (JSON packet "hello"). */
-data class Hello(val device: String, val opus: Boolean, val calls: CallPolicy, val app: Int)
+/**
+ * What each phone says about itself right after connecting (JSON packet "hello"): its public key and a fresh
+ * [challenge] for this connection, which the other phone must sign ([Identity]); Opus, who may call it, version.
+ */
+data class Hello(val pub: String, val challenge: String, val opus: Boolean, val calls: CallPolicy, val app: Int)
 
 /** A call control message: [op] is one of [CallOp]; [why] says why a decline happened. */
 data class CallMsg(val op: String, val id: String, val why: String = "")
@@ -37,6 +43,10 @@ object CallOp {
 sealed interface Incoming {
     data class Text(val text: String) : Incoming
     data class Hi(val hello: Hello) : Incoming
+    data class Proof(val signature: ByteArray) : Incoming {
+        override fun equals(other: Any?) = other is Proof && other.signature.contentEquals(signature)
+        override fun hashCode() = signature.contentHashCode()
+    }
     data class Call(val msg: CallMsg) : Incoming
     data class Ping(val n: Long) : Incoming
     data class Pong(val n: Long) : Incoming
@@ -58,8 +68,11 @@ object Packet {
 
     fun message(text: String): ByteArray = json("msg").put("text", clean(text)).toString().toByteArray()
 
-    fun hello(h: Hello): ByteArray = json("hello").put("id", h.device).put("opus", h.opus).put("calls", h.calls.code)
-        .put("app", h.app).toString().toByteArray()
+    fun hello(h: Hello): ByteArray = json("hello").put("pub", h.pub).put("ch", h.challenge).put("opus", h.opus)
+        .put("calls", h.calls.code).put("app", h.app).toString().toByteArray()
+
+    fun proof(signature: ByteArray): ByteArray =
+        json("proof").put("sig", java.util.Base64.getEncoder().encodeToString(signature)).toString().toByteArray()
 
     fun call(m: CallMsg): ByteArray = json("call").put("op", m.op).put("call", m.id)
         .apply { if (m.why.isNotEmpty()) put("why", m.why) }.toString().toByteArray()
@@ -74,7 +87,7 @@ object Packet {
 
     /** Any packet; null when unknown, too big or broken. */
     fun read(bytes: ByteArray?): Incoming? {
-        if (bytes == null || bytes.isEmpty()) return null
+        if (bytes == null || bytes.isEmpty() || bytes.size > MAX_PACKET) return null
         when (bytes[0]) {
             AudioPacket.TAG -> return AudioPacket.decode(bytes)?.let(Incoming::Audio)
             MediaPacket.TAG -> return MediaPacket.decode(bytes)?.let(Incoming::Media)
@@ -84,8 +97,10 @@ object Packet {
         if (o.optInt("v") != 1) return null
         return when (o.optString("t")) {
             "msg" -> clean(o.optString("text")).takeIf { it.isNotEmpty() }?.let(Incoming::Text)
-            "hello" -> Incoming.Hi(Hello(device(o.optString("id")), o.optBoolean("opus"),
+            "hello" -> Incoming.Hi(Hello(base64(o.optString("pub"), 300), base64(o.optString("ch"), 40), o.optBoolean("opus"),
                 CallPolicy.of(o.optString("calls")) ?: CallPolicy.NOBODY, o.optInt("app", 1).coerceIn(1, 99)))
+            "proof" -> runCatching { java.util.Base64.getDecoder().decode(base64(o.optString("sig"), 300)) }.getOrNull()
+                ?.takeIf { it.isNotEmpty() }?.let(Incoming::Proof)
             "call" -> {
                 val op = o.optString("op"); val id = device(o.optString("call"))
                 if (op !in CallOp.all || id.isEmpty()) null
@@ -96,6 +111,12 @@ object Packet {
             else -> null
         }
     }
+
+    /** Base64 text from another phone: only base64 characters, at most [max]. */
+    fun base64(raw: String, max: Int): String = raw.filter { it.isLetterOrDigit() || it in "+/=" }.take(max)
+
+    /** The biggest packet read at all (a voice note plus its header); anything bigger is dropped before parsing. */
+    const val MAX_PACKET = MediaPacket.MAX_NOTE + 1024
 
     /** Ids from other phones: letters, digits and dashes, at most 40. */
     fun device(raw: String): String = raw.filter { it.isLetterOrDigit() || it == '-' }.take(40)
@@ -160,6 +181,7 @@ data class MediaPacket(val note: Boolean, val mime: String, val seconds: Int, va
         const val TAG: Byte = 0xA8.toByte()
         private const val IMAGE: Byte = 'I'.code.toByte()
         private const val NOTE: Byte = 'N'.code.toByte()
+        /** Both far under [NEARBY_MAX_BYTES], so an image or a note always fits in one BYTES payload. */
         const val MAX_IMAGE = 96 * 1024
         const val MAX_NOTE = 256 * 1024
         val IMAGE_TYPES = setOf("image/jpeg", "image/webp", "image/png")
@@ -170,13 +192,13 @@ data class MediaPacket(val note: Boolean, val mime: String, val seconds: Int, va
             val note = when (bytes[1]) { NOTE -> true; IMAGE -> false; else -> return null }
             val metaLen = ByteBuffer.wrap(bytes, 2, 2).short.toInt() and 0xFFFF
             if (metaLen > 512 || 4 + metaLen > bytes.size) return null
+            val size = bytes.size - 4 - metaLen // checked before anything is copied
+            if (size <= 0 || size > (if (note) MAX_NOTE else MAX_IMAGE)) return null
             val meta = JSONObject(String(bytes, 4, metaLen))
-            val data = bytes.copyOfRange(4 + metaLen, bytes.size)
             val mime = meta.optString("mime")
             val seconds = meta.optInt("s")
-            val ok = if (note) mime in NOTE_TYPES && data.size <= MAX_NOTE && seconds in 1..Notes.MAX_SECONDS
-                else mime in IMAGE_TYPES && data.size <= MAX_IMAGE
-            if (!ok || data.isEmpty()) null else MediaPacket(note, mime, if (note) seconds else 0, data)
+            val ok = if (note) mime in NOTE_TYPES && seconds in 1..Notes.MAX_SECONDS else mime in IMAGE_TYPES
+            if (!ok) null else MediaPacket(note, mime, if (note) seconds else 0, bytes.copyOfRange(4 + metaLen, bytes.size))
         }.getOrNull()
     }
 }

@@ -92,10 +92,13 @@ class CallsTest {
     }
 
     @Test fun aliasesAndFavouritesPersist() {
-        val c = Contacts().with("id:1", alias = "Mamá").with("name:Pixel", favorite = true)
+        val c = Contacts().with("id:1", alias = "Mamá").with("id:9", favorite = true).with("name:Pixel", alias = "P", favorite = true)
         assertEquals("Mamá", c.display("id:1", "Pixel 8")); assertEquals("Luis", c.display("id:2", "Luis"))
+        assertFalse(c.favorite("name:Pixel")) // a name anyone can copy is never a favourite
+        assertFalse(c.mayCall("name:Pixel", CallPolicy.FAVORITES))
         val back = Contacts.fromJson(c.toJson())
-        assertEquals("Mamá", back.display("id:1", "x")); assertTrue(back.favorite("name:Pixel"))
+        assertEquals("Mamá", back.display("id:1", "x")); assertTrue(back.favorite("id:9")); assertEquals("P", back.display("name:Pixel", "x"))
+        assertFalse(Contacts.fromJson("""{"name:X":{"a":"","f":true}}""").favorite("name:X"))
         assertEquals("x", back.with("id:1", alias = "").display("id:1", "x"))
         assertEquals("Ana", Contacts().with("k", alias = "<A>n;a").display("k", "?")) // cleaned like names
         assertEquals("id:abc", Contacts.key("abc", "Ana")); assertEquals("name:Ana", Contacts.key("", "Ana"))

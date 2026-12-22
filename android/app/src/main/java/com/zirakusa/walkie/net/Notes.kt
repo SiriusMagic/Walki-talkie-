@@ -19,6 +19,9 @@ class Notes(private val context: Context) {
 
     val recording get() = recorder != null
 
+    /** Microphone level 0..1 since the last call, for the bar shown while recording. */
+    fun level(): Float = (runCatching { recorder?.maxAmplitude ?: 0 }.getOrDefault(0) / 32767f).coerceIn(0f, 1f)
+
     /** Starts recording; false when the microphone could not open. The caller checked RECORD_AUDIO. */
     fun start(onMax: () -> Unit): Boolean {
         if (recorder != null) return false
@@ -66,6 +69,9 @@ class Notes(private val context: Context) {
         fun seconds(ms: Long): Int = ((ms + 500) / 1000).toInt().coerceIn(1, MAX_SECONDS)
 
         private var player: MediaPlayer? = null
+
+        /** Deletes temporary recordings left by a crash or a kill (they are plain audio, so they must not stay). */
+        fun sweep(cache: File) { cache.listFiles { f -> f.name.startsWith("note") && f.name.endsWith(".tmp") }?.forEach { it.delete() } }
 
         /** Plays a note from memory (decrypted bytes; never written out in plain). Stops the one playing. */
         fun play(bytes: ByteArray, done: () -> Unit = {}) {

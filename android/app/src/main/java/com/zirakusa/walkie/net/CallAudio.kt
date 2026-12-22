@@ -27,6 +27,18 @@ class CallAudio(context: Context, private val opus: Boolean, private val send: (
     private var focus: AudioFocusRequest? = null
     @Volatile var speaker = false; private set
     @Volatile var muted = false
+    /** Another app took the audio (a phone call, an alarm): microphone and playback wait until it gives it back. */
+    @Volatile var paused = false; private set
+    private val onFocus = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> { paused = true; queue.clear() }
+            AudioManager.AUDIOFOCUS_GAIN -> paused = false
+        }
+        onPause(paused)
+    }
+    /** Told when [paused] changes (for the screen). */
+    var onPause: (Boolean) -> Unit = {}
 
     /** «Señal débil»: several recent packets came late or were lost. */
     val weak: Boolean get() = gate.weak
@@ -35,8 +47,9 @@ class CallAudio(context: Context, private val opus: Boolean, private val send: (
         if (!running.compareAndSet(false, true)) return
         val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
-        focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(attrs).build()
-            .also { audio.requestAudioFocus(it) }
+        focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(attrs)
+            .setOnAudioFocusChangeListener(onFocus).build()
+            .also { if (audio.requestAudioFocus(it) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) { paused = true; onPause(true) } }
         audio.mode = AudioManager.MODE_IN_COMMUNICATION
         Thread(::capture, "call-mic").start()
         Thread(::playback, "call-play").start()
@@ -51,7 +64,7 @@ class CallAudio(context: Context, private val opus: Boolean, private val send: (
     }
 
     fun receive(packet: AudioPacket) {
-        if (!running.get() || !gate.accept(packet.seq, System.currentTimeMillis())) return
+        if (!running.get() || paused || !gate.accept(packet.seq, System.currentTimeMillis())) return
         if (!queue.offer(packet)) { queue.poll(); queue.offer(packet) } // full: drop the oldest, keep it live
     }
 
@@ -82,6 +95,7 @@ class CallAudio(context: Context, private val opus: Boolean, private val send: (
             while (running.get()) {
                 val n = rec.read(frame, 0, frame.size)
                 if (n <= 0) break
+                if (paused) { frames = 0; batch.clear(); continue } // nothing goes out while another call has the audio
                 if (muted) frame.fill(0, 0, n)
                 if (encoder != null) batch += encoder.encode(frame, n) else batch += frame.copyOf(n)
                 if (++frames >= FRAMES_PER_PACKET) {
@@ -105,8 +119,10 @@ class CallAudio(context: Context, private val opus: Boolean, private val send: (
                 val p = queue.poll(200, TimeUnit.MILLISECONDS) ?: continue
                 for (f in p.frames) {
                     val (pcm, rate, ch) = if (p.opus) {
-                        val d = decoder ?: Opus.Decoder().also { decoder = it }
-                        Triple(d.decode(f), d.rate, d.channels)
+                        val d = decoder ?: runCatching { Opus.Decoder() }.getOrNull()?.also { decoder = it } ?: continue
+                        // A broken packet must not end the call: drop it and start the decoder again.
+                        val out = runCatching { d.decode(f) }.getOrElse { d.close(); decoder = null; continue }
+                        Triple(out, d.rate, d.channels)
                     } else Triple(f, Voice.RATE, 1)
                     if (pcm.isEmpty()) continue
                     if (track == null || trackRate != rate * ch) {

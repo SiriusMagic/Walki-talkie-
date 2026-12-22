@@ -1,6 +1,7 @@
 package com.zirakusa.walkie
 
 import com.zirakusa.walkie.net.ChatLine
+import com.zirakusa.walkie.net.Delivery
 import com.zirakusa.walkie.net.History
 import com.zirakusa.walkie.net.Kind
 import com.zirakusa.walkie.net.Sealer
@@ -71,6 +72,25 @@ class HistoryTest {
         repeat(History.MAX_LINES + 5) { h.add(4, ChatLine(now, "a", "$it", true)) }
         val lines = h.load(4)
         assertEquals(History.MAX_LINES, lines.size); assertEquals("5", lines.first().text)
+    }
+
+    @Test fun deliveryStateIsSavedAndSendingBecomesFailedAfterARestart() {
+        val h = history()
+        h.add(2, ChatLine(now, "Ana", "hola", true, id = "a", state = Delivery.SENDING))
+        h.add(2, ChatLine(now, "Ana", "adiós", true, id = "b", state = Delivery.SENDING))
+        h.update(2, "a", Delivery.SENT)
+        assertEquals(listOf(Delivery.SENT, Delivery.FAILED), history().load(2).map { it.state })
+    }
+
+    @Test fun attachmentsHaveATotalCapOldestFirst() {
+        val h = history()
+        val first = h.attach(ByteArray(8 * 1024 * 1024))
+        java.io.File(tmp.root, "att/$first").setLastModified(1000)
+        val second = h.attach(ByteArray(8 * 1024 * 1024))
+        java.io.File(tmp.root, "att/$second").setLastModified(2000)
+        val third = h.attach(ByteArray(8 * 1024 * 1024))
+        assertNull(h.attachment(first)) // over the cap: the oldest went
+        assertTrue(h.attachment(second) != null && h.attachment(third) != null)
     }
 
     @Test fun tamperedFilesAreNotRead() {

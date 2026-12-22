@@ -52,14 +52,15 @@ object Voice {
         val codec = Wire.codec(first)
         var total = 0L
         if (codec == Wire.OPUS) {
-            val decoder = Opus.Decoder()
+            var decoder = Opus.Decoder()
             var track: AudioTrack? = null
             try {
                 var frames = 0
                 while (frames < MAX_SECONDS * 50) {
                     val packet = Wire.readFrame(input) ?: break
                     frames++
-                    val pcm = decoder.decode(packet)
+                    // A broken packet is skipped (and the decoder restarted), not the end of the turn.
+                    val pcm = runCatching { decoder.decode(packet) }.getOrElse { decoder.close(); decoder = Opus.Decoder(); continue }
                     if (pcm.isEmpty()) continue
                     val t = track ?: track(decoder.rate, decoder.channels, voiceCall = false).also { it.play(); track = it }
                     t.write(pcm, 0, pcm.size)

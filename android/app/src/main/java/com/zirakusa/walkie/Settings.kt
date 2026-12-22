@@ -7,7 +7,6 @@ import com.zirakusa.walkie.net.Channels
 import com.zirakusa.walkie.net.Contacts
 import com.zirakusa.walkie.net.History
 import com.zirakusa.walkie.net.Packet
-import java.util.UUID
 
 /**
  * What the person chose: language (empty until the first screen), name, channel, who may call, aliases and
@@ -32,10 +31,6 @@ class Settings(context: Context) {
     var askedPermissions: Boolean
         get() = prefs.getBoolean("asked", false)
         set(value) = prefs.edit { putBoolean("asked", value) }
-
-    /** A random id made once, told to the others so aliases and favourites survive a reconnection. */
-    val device: String
-        get() = prefs.getString("device", null) ?: UUID.randomUUID().toString().also { id -> prefs.edit { putString("device", id) } }
 
     var callsFrom: CallPolicy
         get() = CallPolicy.of(prefs.getString("calls", null)) ?: CallPolicy.EVERYONE

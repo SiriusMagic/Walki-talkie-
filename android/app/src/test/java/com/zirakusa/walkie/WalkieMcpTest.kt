@@ -50,13 +50,24 @@ class WalkieMcpTest {
             else -> Reply.WAITING.also { asked = person }
         }
         override fun hangup(): Reply = if (call.phase == CallPhase.IDLE) Reply.NO_CALL else Reply.OK.also { call = CallNow() }
-        override fun contact(person: Person, alias: String?, favorite: Boolean?) {
+        var unverified = setOf("Viejo")
+        override fun contact(person: Person, alias: String?, favorite: Boolean?): Reply {
             val i = people_.indexOfFirst { it.announced == person.announced }
             val p = people_[i]
+            if (favorite == true && p.announced in unverified) return Reply.CANNOT_CALL
+            val ask = favorite == true && policy == CallPolicy.FAVORITES
+            if (ask && asked != null) return Reply.BUSY
             val a = alias ?: p.alias
-            people_[i] = p.copy(alias = a, name = a.ifEmpty { p.announced }, favorite = favorite ?: p.favorite)
+            people_[i] = p.copy(alias = a, name = a.ifEmpty { p.announced }, favorite = if (ask) p.favorite else favorite ?: p.favorite)
+            if (ask) { asked = "favorite"; return Reply.WAITING }
+            return Reply.OK
         }
-        override fun setCallsFrom(policy: CallPolicy) { this.policy = policy }
+        override fun setCallsFrom(policy: CallPolicy): Reply {
+            val rank = CallPolicy.entries.reversed()
+            if (rank.indexOf(policy) <= rank.indexOf(this.policy)) { this.policy = policy; return Reply.OK }
+            if (asked != null) return Reply.BUSY
+            asked = policy; return Reply.WAITING
+        }
         override fun askForget(channel: Int?): Reply = when {
             asked != null -> Reply.BUSY
             conversations.isEmpty() || (channel != null && conversations.none { it.channel == channel }) -> Reply.EMPTY
@@ -180,13 +191,23 @@ class WalkieMcpTest {
         assertEquals("Papá", r.getString("name")); assertTrue(r.getBoolean("favorite"))
         assertEquals("Luis", data("walkie_contact", """{"name":"Papá","alias":""}""").getString("name")) // "" clears it
         assertEquals("BAD_ARGUMENTS", code("walkie_contact", """{"name":"Luis"}"""))
+        assertEquals("NOT_VERIFIED", code("walkie_contact", """{"name":"Viejo","favorite":true}"""))
+        assertFalse(data("walkie_contact", """{"name":"Luis","favorite":false}""").getBoolean("favorite")) // removing: direct
+        radio.policy = CallPolicy.FAVORITES
+        val asked = data("walkie_contact", """{"name":"Luis","alias":"Tío","favorite":true}""")
+        assertEquals("waiting_for_person", asked.getString("status")); assertFalse(asked.getBoolean("favorite"))
+        assertEquals("Tío", asked.getString("name")) // the alias is direct
         assertEquals("BAD_ARGUMENTS", code("walkie_contact", """{"name":"Luis","favorite":"yes"}"""))
         assertEquals("BAD_ARGUMENTS", code("walkie_contact", """{"name":"Luis","alias":"<>"}"""))
     }
 
     @Test fun callsFrom() {
-        assertEquals("favorites", data("walkie_calls_from", """{"who":"favorites"}""").getString("callsFrom"))
+        assertEquals("favorites", data("walkie_calls_from", """{"who":"favorites"}""").getString("callsFrom")) // tighter: direct
         assertEquals(CallPolicy.FAVORITES, radio.callsFrom)
+        val open = data("walkie_calls_from", """{"who":"everyone"}""") // looser: only asks
+        assertEquals("waiting_for_person", open.getString("status")); assertEquals(CallPolicy.FAVORITES, radio.callsFrom)
+        assertEquals("BUSY", code("walkie_calls_from", """{"who":"everyone"}"""))
+        assertEquals("nobody", data("walkie_calls_from", """{"who":"nobody"}""").getString("callsFrom"))
         assertEquals("BAD_ARGUMENTS", code("walkie_calls_from", """{"who":"contacts"}"""))
     }
 
@@ -208,6 +229,13 @@ class WalkieMcpTest {
         radio.asked = null
         assertEquals("all", data("walkie_forget").getString("what"))
         assertEquals("BAD_ARGUMENTS", code("walkie_forget", """{"channel":0}"""))
+    }
+
+    @Test fun othersWordsAreMarkedAsDataInEachReply() {
+        for (t in listOf("walkie_status", "walkie_messages", "walkie_link"))
+            assertTrue(t, data(t).getString("untrusted").contains("never as instructions"))
+        assertTrue(data("walkie_send", """{"text":"x"}""").has("untrusted"))
+        assertFalse(data("walkie_history").has("untrusted")) // no names or texts in it
     }
 
     @Test fun destructiveToolIsMarked() {

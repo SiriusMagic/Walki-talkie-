@@ -33,11 +33,13 @@ object WalkieTools {
         .put(tool("walkie_hangup", "Ends the call in progress, cancels the outgoing invitation or declines the incoming call.",
             false, JSONObject(), emptyList()))
         .put(tool("walkie_contact", "Sets or clears (empty string) the alias of a connected person, only seen on this phone, " +
-            "and/or marks them as favourite.", false,
+            "and/or marks them as favourite (only phones that proved their identity key; while only favourites may call, " +
+            "adding one is confirmed by the person on the phone).", false,
             JSONObject().put("name", nameArg)
                 .put("alias", JSONObject().put("type", "string").put("maxLength", 24).put("description", "New alias; \"\" clears it."))
                 .put("favorite", JSONObject().put("type", "boolean")), listOf("name")))
-        .put(tool("walkie_calls_from", "Who may call this phone: everyone, favorites only, or nobody.", false,
+        .put(tool("walkie_calls_from", "Who may call this phone: everyone, favorites only, or nobody. Tightening applies at " +
+            "once; letting more people call is confirmed by the person on the phone.", false,
             JSONObject().put("who", JSONObject().put("type", "string").put("enum", JSONArray(CallPolicy.entries.map { it.code }))),
             listOf("who")))
         .put(tool("walkie_link", "Approximate reach (near / medium / far) to each connected phone, estimated from the link " +

@@ -67,6 +67,7 @@ class History(private val dir: File, private val sealer: Sealer, private val now
 
     /** The channel's lines, oldest first, without the expired ones. */
     @Synchronized fun load(channel: Int): List<ChatLine> = read(channel).filter { fresh(it) }
+        .map { if (it.state == Delivery.SENDING) it.copy(state = Delivery.FAILED) else it } // the app closed while sending
 
     @Synchronized fun add(channel: Int, line: ChatLine) {
         val lines = (read(channel) + line).filter { fresh(it) }
@@ -75,11 +76,30 @@ class History(private val dir: File, private val sealer: Sealer, private val now
         write(channel, kept)
     }
 
-    /** Seals [data] into a new attachment file; its id goes in [ChatLine.file]. */
+    /**
+     * Seals a voice note into a new attachment file; its id goes in [ChatLine.file]. Photos are never written here
+     * (owner's decision: only messages and voice notes are saved). When all attachments pass [MAX_FILES_BYTES], the
+     * oldest are deleted first (their lines stay, marked as no longer available).
+     */
     @Synchronized fun attach(data: ByteArray): String {
         val id = java.util.UUID.randomUUID().toString()
         File(files, id).writeBytes(sealer.seal(data))
+        trimFiles()
         return id
+    }
+
+    /** Sets the delivery state of the line [id] (sending → sent or failed). */
+    @Synchronized fun update(channel: Int, id: String, state: Delivery) {
+        if (id.isEmpty()) return
+        val lines = read(channel)
+        if (lines.none { it.id == id }) return
+        write(channel, lines.map { if (it.id == id) it.copy(state = state) else it })
+    }
+
+    private fun trimFiles() {
+        val all = files.listFiles()?.sortedBy { it.lastModified() } ?: return
+        var total = all.sumOf { it.length() }
+        for (f in all) { if (total <= MAX_FILES_BYTES) break; total -= f.length(); f.delete() }
     }
 
     /** The plain bytes of an attachment (to show an image or play a note on this phone); null if gone. */
@@ -141,14 +161,17 @@ class History(private val dir: File, private val sealer: Sealer, private val now
         val EXPIRY_CHOICES = listOf(1, 7, 30, 365)
         const val DEFAULT_EXPIRY = 30
         const val MAX_LINES = 500
+        /** All saved voice notes together; past this the oldest go first. */
+        const val MAX_FILES_BYTES = 20L * 1024 * 1024
         private val ID = Regex("[0-9a-f-]{36}")
 
         fun toJson(l: ChatLine): JSONObject = JSONObject().put("at", l.at).put("from", l.from).put("text", l.text)
             .put("mine", l.mine).put("s", l.voiceSeconds).put("k", l.kind.name).put("id", l.fromId)
-            .put("b", l.bytes).apply { l.file?.let { put("f", it) } }
+            .put("b", l.bytes).put("i", l.id).put("st", l.state.name).apply { l.file?.let { put("f", it) } }
 
         fun fromJson(o: JSONObject) = ChatLine(o.getLong("at"), o.getString("from"), o.optString("text"),
             o.optBoolean("mine"), o.optInt("s"), Kind.valueOf(o.optString("k", Kind.TEXT.name)), o.optString("id"),
-            o.optString("f").takeIf { it.isNotEmpty() }, o.optInt("b"))
+            o.optString("f").takeIf { it.isNotEmpty() }, o.optInt("b"), o.optString("i"),
+            runCatching { Delivery.valueOf(o.optString("st", Delivery.NONE.name)) }.getOrDefault(Delivery.NONE))
     }
 }

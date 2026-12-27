@@ -12,19 +12,24 @@ import android.os.Build
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * The audio of a live call: both microphones open at once (full duplex), with the phone's echo canceller, noise
- * suppressor and gain control where it has them, in communication mode with audio focus. Every ~100 ms of voice goes
+ * The audio of a live call: both microphones open at once (full duplex), in communication mode with audio focus. The voice
+ * is cleaned by [Cleaner], or by the phone's own echo canceller, noise suppressor and gain control where it has them when
+ * [ownCleaning] is off or cannot run; never by both. Every ~100 ms of voice goes
  * out as one numbered [AudioPacket] through [send] (which drops it when the link is backed up: [SendWindow]); what
  * arrives passes the [JitterGate] and a short queue, so the delay never grows. Nothing is recorded to storage.
  */
-class CallAudio(context: Context, private val opus: Boolean, private val send: (ByteArray) -> Unit) {
+class CallAudio(context: Context, private val opus: Boolean, private val ownCleaning: Boolean, private val send: (ByteArray) -> Unit) {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val running = AtomicBoolean(false)
     private val queue = LinkedBlockingQueue<AudioPacket>(QUEUE)
     private val gate = JitterGate()
     private var focus: AudioFocusRequest? = null
+    /** Opened with the call and closed when its two threads have ended. */
+    @Volatile private var cleaner: Cleaner? = null
+    private val threads = AtomicInteger(0)
     @Volatile var speaker = false; private set
     @Volatile var muted = false
     /** Another app took the audio (a phone call, an alarm): microphone and playback wait until it gives it back. */
@@ -51,9 +56,13 @@ class CallAudio(context: Context, private val opus: Boolean, private val send: (
             .setOnAudioFocusChangeListener(onFocus).build()
             .also { if (audio.requestAudioFocus(it) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) { paused = true; onPause(true) } }
         audio.mode = AudioManager.MODE_IN_COMMUNICATION
-        Thread(::capture, "call-mic").start()
-        Thread(::playback, "call-play").start()
+        cleaner = if (ownCleaning) Cleaner.open() else null
+        threads.set(2)
+        Thread({ try { capture() } finally { ended() } }, "call-mic").start()
+        Thread({ try { playback() } finally { ended() } }, "call-play").start()
     }
+
+    private fun ended() { if (threads.decrementAndGet() == 0) { cleaner?.close(); cleaner = null } }
 
     fun stop() {
         if (!running.compareAndSet(true, false)) return
@@ -84,7 +93,9 @@ class CallAudio(context: Context, private val opus: Boolean, private val send: (
             if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(rec.audioSessionId) else null,
             if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(rec.audioSessionId) else null,
             if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(rec.audioSessionId) else null)
-        effects.forEach { runCatching { it.enabled = true } }
+        // Turned off too, not just left alone: some phones start with them on.
+        val clean = cleaner
+        effects.forEach { runCatching { it.enabled = clean == null } }
         val encoder = if (opus) runCatching { Opus.Encoder() }.getOrNull() else null
         val frame = ByteArray(Opus.FRAME_BYTES)
         val batch = ArrayList<ByteArray>()
@@ -92,10 +103,12 @@ class CallAudio(context: Context, private val opus: Boolean, private val send: (
         var frames = 0
         try {
             rec.startRecording()
+            clean?.restart()
             while (running.get()) {
                 val n = rec.read(frame, 0, frame.size)
                 if (n <= 0) break
-                if (paused) { frames = 0; batch.clear(); continue } // nothing goes out while another call has the audio
+                if (paused) { frames = 0; batch.clear(); clean?.restart(); continue } // nothing goes out while another call has the audio
+                clean?.heard(frame, n) // also while muted, so it keeps knowing the echo
                 if (muted) frame.fill(0, 0, n)
                 if (encoder != null) batch += encoder.encode(frame, n) else batch += frame.copyOf(n)
                 if (++frames >= FRAMES_PER_PACKET) {
@@ -129,6 +142,7 @@ class CallAudio(context: Context, private val opus: Boolean, private val send: (
                         track?.release()
                         track = Voice.track(rate, ch, voiceCall = true).also { it.play() }; trackRate = rate * ch
                     }
+                    cleaner?.playing(pcm, rate, ch)
                     track.write(pcm, 0, pcm.size)
                 }
             }

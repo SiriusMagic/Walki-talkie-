@@ -1,0 +1,23 @@
+[package]
+name = "walkie-motor"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+description = "Motor de Walkie-Talkie en Rust: quita el eco y el ruido de una llamada e iguala el volumen. Sin red y sin guardar nada."
+
+[lib]
+name = "walkie_motor"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+jni = { version = "0.21", default-features = false }
+sonora = "=0.3.0"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+# "unwind": un fallo del motor se atrapa en el puente en vez de cerrar la llamada.
+panic = "unwind"

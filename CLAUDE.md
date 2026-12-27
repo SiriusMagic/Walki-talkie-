@@ -1,6 +1,7 @@
 # Walkie-Talkie: reglas para agentes
 
-- App nativa en `android/` (Kotlin, Compose, Nearby Connections). Lee `README.md` y abre solo lo que necesites.
+- App nativa en `android/` (Kotlin, Compose, Nearby Connections) y motor de voz en Rust (`android/motor`, llamado desde
+  `net/Cleaner.kt`). Lee `README.md` y abre solo lo que necesites.
 - Pruebas (debe pasar todo; nunca desactives ni saltes una prueba; lint sin avisos):
   `cd android && ./gradlew :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease`.
 - Cada versión: sube `versionCode` y `versionName`, copia el APK a `android/Walkie-<versión>.apk` (borra el anterior),

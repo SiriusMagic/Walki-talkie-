@@ -37,6 +37,7 @@ class WalkieMcpTest {
             ChatLine(5, "Luis", "missed", false, kind = Kind.CALL))
         override var call = CallNow()
         override val codec = "opus"
+        override val ownCleaning = true
         var policy = CallPolicy.EVERYONE
         override val callsFrom get() = policy
         override val expiryDays = 30
@@ -138,7 +139,7 @@ class WalkieMcpTest {
 
     @Test fun statusShowsPeopleCodecAndCall() {
         val s = data("walkie_status")
-        assertEquals("opus", s.getString("codec"))
+        assertEquals("opus", s.getString("codec")); assertEquals("app", s.getString("voiceCleaning"))
         assertEquals("everyone", s.getString("callsFrom"))
         val mama = s.getJSONArray("people").getJSONObject(1)
         assertEquals("Mamá", mama.getString("name")); assertEquals("Pixel 8", mama.getString("announced"))

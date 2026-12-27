@@ -15,7 +15,7 @@ object WalkieTools {
         .put("description", "The person's name as walkie_status shows it (alias or announced name).")
 
     fun list(): JSONArray = JSONArray()
-        .put(tool("walkie_status", "Radio on/off, channel, this phone's name, voice codec, who may call, who is connected " +
+        .put(tool("walkie_status", "Radio on/off, channel, this phone's name, voice codec, who cleans the voice of calls, who may call, who is connected " +
             "(alias, favourite, approximate reach, can be called) and the call in progress.", true, JSONObject(), emptyList()))
         .put(tool("walkie_messages", "The recent chat of the channel, oldest first: texts; live voice turns, voice notes and " +
             "calls with their length only (the audio is never given out); images with their size only.", true,

@@ -114,6 +114,9 @@
     <string name="history_channel">Channel %1$d</string>
     <string name="delete_all">Delete all</string>
     <string name="history_empty">Nothing is saved.</string>
+    <string name="cleaning">Own voice cleaning</string>
+    <string name="cleaning_why">Removes echo and noise in calls the same way on every phone. Turn it off if your phone sounds better alone. From the next call on.</string>
+    <string name="licenses">Licences</string>
     <string name="codec_opus">Voice compressed with Opus.</string>
     <string name="codec_pcm">Uncompressed voice: this phone has no Opus encoder (Android 10 or later).</string>
     <string name="mic_busy">The microphone could not open.</string>

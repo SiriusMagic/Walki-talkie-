@@ -11,7 +11,17 @@ val keystoreProperties = Properties().apply {
     rootProject.file("keystore/keystore.properties").takeIf { it.exists() }?.let { f -> f.inputStream().use { load(it) } }
 }
 
+// El motor en Rust (android/motor): `cargo ndk` deja libwalkie_motor.so en build/motor/jniLibs/<abi>/, y para las pruebas se compila
+// además para este ordenador. Necesita Rust 1.91 o posterior, `rustup target add aarch64-linux-android armv7-linux-androideabi`,
+// `cargo install cargo-ndk` y el NDK. En un x86 la app funciona sin el motor: limpia la voz el propio teléfono ([Cleaner.available]).
+val motorDir = rootProject.file("motor")
+val motorOut = layout.buildDirectory.dir("motor/jniLibs")
+val motorPc = layout.buildDirectory.file("motor/pc/libwalkie_motor.so")
+// CARGO_TARGET_DIR, si está puesto, manda también aquí.
+val motorTarget = System.getenv("CARGO_TARGET_DIR")?.let(::File) ?: motorDir.resolve("target")
+
 android {
+    ndkVersion = "27.3.13750724"
     namespace = "com.zirakusa.walkie"
     compileSdk = 36
 
@@ -19,8 +29,8 @@ android {
         applicationId = "com.zirakusa.walkie"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.0.0"
+        versionCode = 3
+        versionName = "1.1.0"
     }
 
     signingConfigs {
@@ -40,6 +50,9 @@ android {
             signingConfig = signingConfigs.findByName("familia") ?: signingConfigs.getByName("debug")
         }
     }
+
+    sourceSets.getByName("main").jniLibs.srcDir(motorOut)
+    testOptions { unitTests.all { it.systemProperty("java.library.path", motorPc.get().asFile.parent) } } // el motor, para este ordenador
 
     buildFeatures { compose = true; buildConfig = true }
 
@@ -67,3 +80,30 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20261213")
 }
+
+fun Exec.fuentes() { workingDir = motorDir; inputs.dir(motorDir.resolve("src")); inputs.files(motorDir.resolve("Cargo.toml"), motorDir.resolve("Cargo.lock")) }
+val buildMotor by tasks.registering(Exec::class) {
+    description = "Compila el motor en Rust para Android."
+    fuentes(); outputs.dir(motorOut)
+    val ndk = android.ndkDirectory.absolutePath
+    environment("ANDROID_NDK_HOME", ndk)
+    commandLine("cargo", "ndk", "-t", "arm64-v8a", "-t", "armeabi-v7a", "-P", "26",
+        "-o", motorOut.get().asFile.absolutePath, "build", "--release", "--locked")
+    // cargo-ndk copia también la .so de una biblioteca que ya va dentro; la app solo carga libwalkie_motor.so.
+    val out = motorOut.get().asFile
+    doLast { out.walk().filter { it.isFile && it.name != "libwalkie_motor.so" }.forEach { it.delete() } }
+}
+val testMotor by tasks.registering(Exec::class) {
+    description = "Pruebas del motor en Rust."
+    fuentes(); inputs.dir(motorDir.resolve("tests"))
+    commandLine("cargo", "test", "--release", "--locked")
+}
+val buildMotorPc by tasks.registering(Exec::class) {
+    description = "Compila el motor en Rust para este ordenador: lo usan las pruebas de la app."
+    fuentes(); outputs.file(motorPc)
+    commandLine("cargo", "build", "--release", "--locked")
+    val de = motorTarget.resolve("release/libwalkie_motor.so"); val a = motorPc.get().asFile
+    doLast { de.copyTo(a, overwrite = true) }
+}
+tasks.named("preBuild") { dependsOn(buildMotor) }
+tasks.matching { it.name.startsWith("test") && it.name.endsWith("UnitTest") }.configureEach { dependsOn(testMotor, buildMotorPc) }

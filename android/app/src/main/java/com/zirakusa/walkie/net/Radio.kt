@@ -60,7 +60,7 @@ data class RadioState(val on: Boolean = false, val channel: Int = Channels.FIRST
     val weak: Boolean = false, val speaker: Boolean = false, val muted: Boolean = false, val confirm: Confirm? = null,
     val contacts: Contacts = Contacts(), val callsFrom: CallPolicy = CallPolicy.EVERYONE,
     val expiryDays: Int = History.DEFAULT_EXPIRY, val saved: Int = 0, val paused: Boolean = false,
-    val micLimited: Boolean = false)
+    val micLimited: Boolean = false, val ownCleaning: Boolean = true)
 
 /**
  * The radio: Nearby Connections with the P2P_CLUSTER strategy (Bluetooth, BLE, Wi-Fi Direct or the local Wi-Fi,
@@ -107,7 +107,7 @@ object Radio : WalkieControl {
         identity = runCatching { Identity.keystore() }.getOrNull()
         history = runCatching { History(java.io.File(app.noBackupFilesDir, "history"), Sealer.keystore()) }.getOrNull()
             ?.apply { expiryDays = s.expiryDays }
-        _state.update { it.copy(contacts = s.contacts, callsFrom = s.callsFrom, expiryDays = s.expiryDays) }
+        _state.update { it.copy(contacts = s.contacts, callsFrom = s.callsFrom, expiryDays = s.expiryDays, ownCleaning = s.ownCleaning) }
         load(s.channel)
         clock.scheduleWithFixedDelay({ runCatching { tick() } }, 1, 1, TimeUnit.SECONDS)
         clock.scheduleWithFixedDelay({ runCatching { pingAll() } }, PING_S, PING_S, TimeUnit.SECONDS)
@@ -121,6 +121,7 @@ object Radio : WalkieControl {
     override val peers get() = people.map { it.name }.sorted()
     override val lines get() = _state.value.lines.map { it.copy(from = shown(it)) }
     override val codec get() = if (Opus.canEncode) "opus" else "pcm"
+    override val ownCleaning get() = _state.value.ownCleaning && Cleaner.available
     override val callsFrom get() = _state.value.callsFrom
     override val expiryDays get() = _state.value.expiryDays
     override val conversations get() = history?.conversations().orEmpty()
@@ -313,7 +314,7 @@ object Radio : WalkieControl {
         val app = appContext ?: return
         val peer = _state.value.peers[endpoint]
         window.clear()
-        audio = CallAudio(app, Opus.canEncode && peer?.opus == true) { bytes ->
+        audio = CallAudio(app, Opus.canEncode && peer?.opus == true, _state.value.ownCleaning) { bytes ->
             val c = client
             if (c != null && window.canSend()) {
                 val payload = Payload.fromBytes(bytes)
@@ -391,6 +392,9 @@ object Radio : WalkieControl {
     }
 
     fun forgetAll() { history?.forgetAll(); _state.update { it.copy(lines = emptyList()) }; refreshSaved() }
+
+    /** Who cleans the voice of a call: Walkie-Talkie's engine or the phone. From the next call on. */
+    fun setOwnCleaning(on: Boolean) { settings?.ownCleaning = on; _state.update { it.copy(ownCleaning = on) } }
 
     fun setExpiry(days: Int) {
         settings?.expiryDays = days

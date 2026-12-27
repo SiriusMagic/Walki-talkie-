@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -32,6 +33,7 @@ import com.zirakusa.walkie.Settings
 import com.zirakusa.walkie.ipc.HubIpc
 import com.zirakusa.walkie.net.CallPolicy
 import com.zirakusa.walkie.net.Channels
+import com.zirakusa.walkie.net.Cleaner
 import com.zirakusa.walkie.net.History
 import com.zirakusa.walkie.net.Opus
 import com.zirakusa.walkie.net.Radio
@@ -51,13 +53,14 @@ fun ChannelDialog(current: Int, dismiss: () -> Unit, pick: (Int) -> Unit) = Aler
 
 /**
  * The name others see, the language, who may call, the history (how long it lasts, delete per channel or all), the
- * voice codec and Arka's switch (off until the person turns it on).
+ * voice codec, who cleans the voice of calls, the licences and Arka's switch (off until the person turns it on).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsDialog(settings: Settings, state: RadioState, changeLanguage: (String) -> Unit, dismiss: () -> Unit) {
     var name by remember { mutableStateOf(settings.name) }
     var deleteAll by remember { mutableStateOf(false) }
+    var licenses by remember { mutableStateOf(false) }
     val arka by HubIpc.on.collectAsState()
     val saved = remember(state.saved) { Radio.conversations }
     AlertDialog({ settings.name = name; dismiss() },
@@ -102,6 +105,13 @@ fun SettingsDialog(settings: Settings, state: RadioState, changeLanguage: (Strin
                 }
                 if (saved.isNotEmpty()) OutlinedButton({ deleteAll = true }) { Text(stringResource(R.string.delete_all)) }
                 Text(stringResource(if (Opus.canEncode) R.string.codec_opus else R.string.codec_pcm), style = MaterialTheme.typography.bodySmall)
+                if (Cleaner.available) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(stringResource(R.string.cleaning), style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(R.string.cleaning_why), style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(state.ownCleaning, Radio::setOwnCleaning)
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(stringResource(R.string.arka), style = MaterialTheme.typography.titleSmall)
@@ -109,8 +119,16 @@ fun SettingsDialog(settings: Settings, state: RadioState, changeLanguage: (Strin
                     }
                     Switch(arka, HubIpc::enable)
                 }
+                TextButton({ licenses = true }) { Text(stringResource(R.string.licenses)) }
             }
         })
+    if (licenses) {
+        val context = LocalContext.current
+        val text = remember { context.assets.open("licenses.txt").bufferedReader().use { it.readText() } }
+        AlertDialog({ licenses = false }, confirmButton = { TextButton({ licenses = false }) { Text(stringResource(R.string.done)) } },
+            title = { Text(stringResource(R.string.licenses)) },
+            text = { Text(text, Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall) })
+    }
     if (deleteAll) AlertDialog({ deleteAll = false },
         confirmButton = { TextButton({ Radio.forgetAll(); deleteAll = false }) { Text(stringResource(R.string.delete)) } },
         dismissButton = { TextButton({ deleteAll = false }) { Text(stringResource(R.string.no)) } },

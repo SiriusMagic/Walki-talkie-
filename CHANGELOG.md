@@ -1,3 +1,25 @@
+# Walkie-Talkie 1.1.0: llamadas sin eco, con motor en Rust
+
+> **No probado en un teléfono real.** Medido en el ordenador, con voces de verdad y un altavoz, un cuarto y una red simulados.
+
+- **La app limpia la voz de las llamadas:** quita el eco y parte del ruido e iguala el volumen, igual en todos los teléfonos. Antes
+  dependía de lo que trajera cada uno, y algunos no traen nada.
+- **«Limpieza de voz propia»** (Ajustes, encendida): apágala si tu teléfono suena mejor solo. Vale desde la próxima llamada. Nunca
+  trabajan a la vez la app y los efectos del teléfono.
+- Si el micrófono pierde un trozo, el motor se da cuenta y vuelve a quitar el eco.
+- **Licencias** en Ajustes.
+- **Arka:** `walkie_status` dice quién limpia la voz (`voiceCleaning`). Sin herramienta para cambiarlo: es una preferencia de oído, y se
+  decide escuchando la llamada.
+
+**Medido en el ordenador**
+- Eco de 40 a 400 ms: pasado el arranque, baja entre 54 y 79 dB. En el primer segundo baja menos: de 5 a 38 dB.
+- Una voz baja (-42 dB) sale a -24 dB; una normal (-22 dB) se queda igual. El ruido constante solo baja 4 dB.
+- Cuando los dos hablan a la vez, la voz de cerca pierde algo mientras quita el eco.
+- Tarda 0,07 ms por cada 10 ms de llamada y usa unos 4 MB de memoria mientras dura.
+
+Pulsar para hablar y las notas de voz siguen igual. El APK crece porque lleva el motor para dos tipos de procesador. Sin permisos nuevos y
+compatible con la 1.0.0: cada teléfono limpia lo suyo. Misma firma: se actualiza encima.
+
 # Walkie-Talkie 1.0.0: llamadas, voz comprimida, fotos, notas de voz e historial cifrado
 
 - **Voz comprimida con Opus** (Android 10 o posterior): unas 16 veces menos datos; si no se puede, sin comprimir.

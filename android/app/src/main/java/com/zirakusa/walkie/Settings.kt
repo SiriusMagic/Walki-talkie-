@@ -44,5 +44,10 @@ class Settings(context: Context) {
         get() = prefs.getInt("expiry", History.DEFAULT_EXPIRY).takeIf { it in History.EXPIRY_CHOICES } ?: History.DEFAULT_EXPIRY
         set(value) = prefs.edit { putInt("expiry", value.takeIf { it in History.EXPIRY_CHOICES } ?: History.DEFAULT_EXPIRY) }
 
+    /** The voice of a call is cleaned by the app, the same on every phone (off: by the phone, if it can). */
+    var ownCleaning: Boolean
+        get() = prefs.getBoolean("cleaning", true)
+        set(value) = prefs.edit { putBoolean("cleaning", value) }
+
     companion object { val LANGUAGES = listOf("es", "en", "pt") }
 }

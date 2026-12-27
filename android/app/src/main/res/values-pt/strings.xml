@@ -114,6 +114,9 @@
     <string name="history_channel">Canal %1$d</string>
     <string name="delete_all">Apagar tudo</string>
     <string name="history_empty">Não há nada guardado.</string>
+    <string name="cleaning">Limpeza de voz própria</string>
+    <string name="cleaning_why">Tira eco e ruído nas chamadas igual em todos os telefones. Desligue se o seu telefone soar melhor sozinho. Vale a partir da próxima chamada.</string>
+    <string name="licenses">Licenças</string>
     <string name="codec_opus">Voz comprimida com Opus.</string>
     <string name="codec_pcm">Voz sem compressão: este telefone não tem o compressor Opus (Android 10 ou posterior).</string>
     <string name="mic_busy">Não foi possível abrir o microfone.</string>

@@ -20,6 +20,10 @@ Zirakusa y se instala desde la Tienda.
   llamada siga. Con la pantalla apagada la llamada sigue (el aviso fijo también usa el micrófono durante la llamada);
   si Android no lo permite, la app lo avisa. Si otra app toma el audio (por ejemplo, entra una llamada del teléfono),
   micrófono y sonido de la llamada se pausan y vuelven cuando la devuelve.
+- **Llamadas limpias en cualquier teléfono:** la app quita el eco y parte del ruido e iguala el volumen con su propio motor en
+  Rust (`android/motor`, sobre [Sonora](https://github.com/dignifiedquire/sonora), BSD-3: el procesado de audio de WebRTC), en vez de
+  depender de lo que traiga cada teléfono. Nunca trabajan los dos a la vez. En Ajustes, «Limpieza de voz propia» lo apaga y
+  vuelve a usar los efectos del teléfono. No se aplica a pulsar para hablar ni a las notas de voz.
 - **«Aceptar» seguro:** la notificación de llamada lleva un secreto de un solo uso; ninguna otra app puede aceptar una
   llamada (ni abrir el micrófono) enviando un aviso a Walkie-Talkie. Como mucho 3 invitaciones por teléfono y minuto;
   las llamadas perdidas o bloqueadas repetidas se anotan una sola vez.
@@ -60,7 +64,7 @@ firma, el interruptor y HMAC en cada petición). Sin puertos, relay ni enlace p�
 
 | Herramienta | Qué hace | Ejemplo para Arka |
 | --- | --- | --- |
-| `walkie_status` | Radio, canal, tu nombre, códec, quién puede llamarte, personas (alias, favorito, alcance) y la llamada | «quién está en el walkie» |
+| `walkie_status` | Radio, canal, tu nombre, códec, quién limpia la voz, quién puede llamarte, personas (alias, favorito, alcance) y la llamada | «quién está en el walkie» |
 | `walkie_messages` | Últimos mensajes: texto; voz en vivo, notas y llamadas solo con su duración; fotos solo con su tamaño | «qué dicen en el walkie» |
 | `walkie_send` | Escribe un mensaje a todos los del canal (Arka pregunta antes) | «manda por el walkie voy en camino» |
 | `walkie_channel` | Cambia de canal (1 a 16) | «pon el walkie en el canal 3» |
@@ -94,6 +98,9 @@ y lo hace la persona en la app).
 - Códec neuronal de muy bajo bitrate: pesa varios MB y complica la compilación; se usa Opus del sistema.
 
 ## Compilar
+
+Hace falta Rust 1.91 o posterior (`rustup target add aarch64-linux-android armv7-linux-androideabi`, `cargo install cargo-ndk`) y el
+NDK 27.3; Gradle compila y prueba el motor solo. `android/motor/examples/mide.rs` mide el eco, el ruido y el tiempo.
 
 ```bash
 cd android

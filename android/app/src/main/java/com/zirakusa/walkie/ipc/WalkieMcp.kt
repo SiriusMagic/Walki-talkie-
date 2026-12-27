@@ -40,6 +40,8 @@ interface WalkieControl {
     val call: CallNow
     /** "opus" or "pcm": what this phone's live voice goes out as. */
     val codec: String
+    /** The app cleans the voice of calls; false: the phone does, if it can. */
+    val ownCleaning: Boolean
     val callsFrom: CallPolicy
     val expiryDays: Int
     val conversations: List<Conversation>
@@ -106,7 +108,7 @@ class WalkieMcp(private val radio: WalkieControl, private val version: String) {
 
     private fun run(name: String, args: JSONObject): JSONObject = when (name) {
         "walkie_status" -> JSONObject().put("on", radio.on).put("channel", radio.channel).put("name", radio.name)
-            .put("codec", radio.codec).put("callsFrom", radio.callsFrom.code)
+            .put("codec", radio.codec).put("voiceCleaning", if (radio.ownCleaning) "app" else "phone").put("callsFrom", radio.callsFrom.code)
             .put("peers", JSONArray(radio.peers))
             .put("people", JSONArray(radio.people.map { p ->
                 JSONObject().put("name", p.name).put("announced", p.announced).put("favorite", p.favorite)

@@ -2,6 +2,8 @@ package com.zirakusa.walkie.net
 
 import android.content.Context
 import android.os.ParcelFileDescriptor
+import androidx.core.location.LocationManagerCompat
+import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.nearby.Nearby
 import com.google.android.gms.nearby.connection.AdvertisingOptions
 import com.google.android.gms.nearby.connection.BandwidthInfo
@@ -9,6 +11,7 @@ import com.google.android.gms.nearby.connection.ConnectionInfo
 import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback
 import com.google.android.gms.nearby.connection.ConnectionResolution
 import com.google.android.gms.nearby.connection.ConnectionsClient
+import com.google.android.gms.nearby.connection.ConnectionsStatusCodes
 import com.google.android.gms.nearby.connection.DiscoveredEndpointInfo
 import com.google.android.gms.nearby.connection.DiscoveryOptions
 import com.google.android.gms.nearby.connection.EndpointDiscoveryCallback
@@ -60,7 +63,7 @@ data class RadioState(val on: Boolean = false, val channel: Int = Channels.FIRST
     val weak: Boolean = false, val speaker: Boolean = false, val muted: Boolean = false, val confirm: Confirm? = null,
     val contacts: Contacts = Contacts(), val callsFrom: CallPolicy = CallPolicy.EVERYONE,
     val expiryDays: Int = History.DEFAULT_EXPIRY, val saved: Int = 0, val paused: Boolean = false,
-    val micLimited: Boolean = false, val ownCleaning: Boolean = true)
+    val micLimited: Boolean = false, val ownCleaning: Boolean = true, val turnedOff: Off? = null)
 
 /**
  * The radio: Nearby Connections with the P2P_CLUSTER strategy (Bluetooth, BLE, Wi-Fi Direct or the local Wi-Fi,
@@ -96,6 +99,10 @@ object Radio : WalkieControl {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>) = size > MAX_PHOTOS
     }
     private var lastPrune = 0L
+    private val finder = Finder()
+    /** Each time the radio starts or changes channel; an answer from an earlier one is ignored. */
+    @Volatile private var turn = 0
+    private var retryAt = 0L
 
     /** Loads the settings and the history; safe to call more than once (the IPC provider may start first). */
     @Synchronized fun init(context: Context) {
@@ -104,6 +111,7 @@ object Radio : WalkieControl {
         appContext = app
         val s = Settings(app).also { settings = it }
         Notes.sweep(app.cacheDir)
+        Shot.sweep(app)
         identity = runCatching { Identity.keystore() }.getOrNull()
         history = runCatching { History(java.io.File(app.noBackupFilesDir, "history"), Sealer.keystore()) }.getOrNull()
             ?.apply { expiryDays = s.expiryDays }
@@ -122,6 +130,7 @@ object Radio : WalkieControl {
     override val lines get() = _state.value.lines.map { it.copy(from = shown(it)) }
     override val codec get() = if (Opus.canEncode) "opus" else "pcm"
     override val ownCleaning get() = _state.value.ownCleaning && Cleaner.available
+    override val turnedOff get() = _state.value.turnedOff?.takeIf { on }
     override val callsFrom get() = _state.value.callsFrom
     override val expiryDays get() = _state.value.expiryDays
     override val conversations get() = history?.conversations().orEmpty()
@@ -151,20 +160,70 @@ object Radio : WalkieControl {
     fun start(context: Context, name: String, channel: Int) {
         init(context)
         halt()
-        val c = Nearby.getConnectionsClient(context.applicationContext).also { client = it }
+        client = Nearby.getConnectionsClient(context.applicationContext)
         _state.update { it.copy(on = true, name = name, peers = emptyMap(), error = null) }
         load(channel)
-        val service = Channels.serviceId(channel)
-        c.startAdvertising(name, service, lifecycle, AdvertisingOptions.Builder().setStrategy(strategy).build())
-            .addOnFailureListener(::failed)
-        c.startDiscovery(service, discovery, DiscoveryOptions.Builder().setStrategy(strategy).build())
-            .addOnFailureListener(::failed)
+        finder.clear(now())
+        advertise(turn)
+        discover(turn)
+    }
+
+    private fun advertise(mine: Int) {
+        client?.startAdvertising(name, Channels.serviceId(channel), Lifecycle(mine), AdvertisingOptions.Builder().setStrategy(strategy).build())
+            ?.addOnFailureListener { failed(mine, it) }
+    }
+
+    private fun discover(mine: Int) {
+        finder.restart(now())
+        client?.startDiscovery(Channels.serviceId(channel), Discovery(mine), DiscoveryOptions.Builder().setStrategy(strategy).build())
+            ?.addOnFailureListener { failed(mine, it) }
+    }
+
+    /**
+     * Every second: asks the next phone ([Finder]), and starts the search again when it failed (Bluetooth was off) or
+     * has found nobody for a while. Not while someone talks: asking takes the radio away from the voice.
+     */
+    private fun seek(t: Long) {
+        val c = client ?: return
+        val mine = turn
+        val off = turnedOffNow()
+        if (off != _state.value.turnedOff) _state.update { it.copy(turnedOff = off) }
+        if (retryAt in 1..t) {
+            retryAt = 0
+            c.stopAdvertising(); c.stopDiscovery()
+            _state.update { it.copy(error = null) }
+            advertise(mine); discover(mine)
+        } else if (finder.stale(t)) { c.stopDiscovery(); discover(mine) }
+        val s = _state.value
+        if (s.talking || s.hearing != null || calls.state.phase != CallPhase.IDLE) return
+        val id = finder.next(t) ?: return
+        c.requestConnection(name, id, Lifecycle(mine)).addOnFailureListener { e ->
+            if (mine != turn) return@addOnFailureListener
+            when ((e as? ApiException)?.statusCode) {
+                ConnectionsStatusCodes.STATUS_ENDPOINT_UNKNOWN -> finder.forget(id)
+                // Nearby still holds a connection this app no longer has: let go of it, then ask again.
+                ConnectionsStatusCodes.STATUS_ALREADY_CONNECTED_TO_ENDPOINT ->
+                    if (id in _state.value.peers) finder.connected(id) else { client?.disconnectFromEndpoint(id); finder.failed(id, now()) }
+                else -> if (id !in _state.value.peers) finder.failed(id, now())
+            }
+        }
+    }
+
+    /** Bluetooth, or (up to Android 12) Location: without them Android finds no phones and says nothing. */
+    private fun turnedOffNow(): Off? {
+        val app = appContext ?: return null
+        val bluetooth = app.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
+        if (bluetooth != null && runCatching { bluetooth.isEnabled }.getOrDefault(true).not()) return Off.BLUETOOTH
+        val location = app.getSystemService(android.location.LocationManager::class.java)
+        if (android.os.Build.VERSION.SDK_INT <= 32 && location != null && !LocationManagerCompat.isLocationEnabled(location)) return Off.LOCATION
+        return null
     }
 
     fun stop() { halt(); _state.update { it.copy(on = false, peers = emptyMap(), talking = false, hearing = null) } }
 
     override fun moveTo(channel: Int) {
         require(Channels.valid(channel)) { "Channel must be ${Channels.FIRST}..${Channels.LAST}" }
+        if (on && channel == _state.value.channel) return // already there: starting again would drop everyone
         val app = appContext
         if (on && app != null) start(app, name, channel) else load(channel)
     }
@@ -470,6 +529,7 @@ object Radio : WalkieControl {
 
     private fun tick() {
         val t = now()
+        seek(t)
         val step = synchronized(calls) { calls.tick(t) }
         if (step.send.isNotEmpty() || step.ended != null) apply(step)
         _state.value.confirm?.let { c -> if (t - c.at > CONFIRM_MS) confirmed(false) }
@@ -500,32 +560,44 @@ object Radio : WalkieControl {
     private fun halt() {
         talkingNow.set(false)
         if (calls.state.phase != CallPhase.IDLE) hangup()
+        turn++
         client?.apply { stopAdvertising(); stopDiscovery(); stopAllEndpoints() }
         client = null
+        retryAt = 0
+        finder.clear(now())
+        synchronized(pending) { pending.clear() }
         synchronized(pings) { pings.clear() }
         synchronized(challenges) { challenges.clear(); keys.clear() }
     }
 
-    private fun failed(e: Exception) = _state.update { it.copy(error = e.message ?: e.javaClass.simpleName) }
+    /** Advertising or searching did not start: shown, and tried again in a few seconds. */
+    private fun failed(mine: Int, e: Exception) {
+        if (mine != turn) return
+        _state.update { it.copy(error = e.message ?: e.javaClass.simpleName) }
+        retryAt = now() + RETRY_MS
+    }
 
-    private val discovery = object : EndpointDiscoveryCallback() {
+    private class Discovery(private val mine: Int) : EndpointDiscoveryCallback() {
         override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
-            if (info.serviceId != Channels.serviceId(channel) || id in _state.value.peers) return
-            client?.requestConnection(name, id, lifecycle) // both phones may ask: Nearby keeps one connection
+            if (mine == turn && info.serviceId == Channels.serviceId(channel)) finder.found(id, name, info.endpointName, now())
         }
-        override fun onEndpointLost(id: String) = Unit
+        override fun onEndpointLost(id: String) { if (mine == turn) finder.lost(id) }
     }
 
     private val pending = HashMap<String, String>()
 
-    private val lifecycle = object : ConnectionLifecycleCallback() {
+    private class Lifecycle(private val mine: Int) : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(id: String, info: ConnectionInfo) {
+            if (mine != turn) { client?.rejectConnection(id); return } // meant for the channel this phone just left
+            finder.starting(id, now())
             synchronized(pending) { pending[id] = Packet.name(info.endpointName, "?") }
             client?.acceptConnection(id, payloads)
         }
         override fun onConnectionResult(id: String, result: ConnectionResolution) {
+            if (mine != turn) return
             val who = synchronized(pending) { pending.remove(id) } ?: return
-            if (!result.status.isSuccess) return
+            if (!result.status.isSuccess) { finder.failed(id, now()); return }
+            finder.connected(id)
             _state.update { it.copy(peers = it.peers + (id to Peer(who))) }
             sendHello(id)
         }
@@ -534,6 +606,8 @@ object Radio : WalkieControl {
             it.copy(peers = it.peers + (id to p.copy(link = p.link.copy(quality = info.quality))))
         }
         override fun onDisconnected(id: String) {
+            if (mine != turn) return
+            finder.dropped(id, now())
             val step = synchronized(calls) { calls.lost(id, now()) }
             if (step.ended != null) apply(step)
             synchronized(pings) { pings.remove(id) }
@@ -622,5 +696,6 @@ object Radio : WalkieControl {
     private const val MEM = "mem:"
     private const val PRUNE_MS = 10 * 60_000L
     private const val PING_S = 4L
+    private const val RETRY_MS = 8_000L
     private const val CONFIRM_MS = 60_000L
 }

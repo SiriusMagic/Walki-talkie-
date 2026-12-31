@@ -38,6 +38,7 @@ class WalkieMcpTest {
         override var call = CallNow()
         override val codec = "opus"
         override val ownCleaning = true
+        override var turnedOff: com.zirakusa.walkie.net.Off? = null
         var policy = CallPolicy.EVERYONE
         override val callsFrom get() = policy
         override val expiryDays = 30
@@ -148,6 +149,12 @@ class WalkieMcpTest {
         radio.call = CallNow(CallPhase.ACTIVE, "Luis", 65, weak = true)
         val c = data("walkie_status").getJSONObject("call")
         assertEquals("in_call", c.getString("state")); assertEquals(65, c.getInt("seconds")); assertEquals("weak", c.getString("signal"))
+    }
+
+    @Test fun statusSaysWhatIsTurnedOff() {
+        assertFalse(data("walkie_status").has("needs"))
+        radio.turnedOff = com.zirakusa.walkie.net.Off.LOCATION
+        assertEquals("location", data("walkie_status").getString("needs"))
     }
 
     @Test fun messagesNeverGiveOutAudioOrImages() {

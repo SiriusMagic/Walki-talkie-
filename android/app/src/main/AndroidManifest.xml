@@ -53,5 +53,10 @@
         <!-- El canal con Arka, solo IPC: permiso de firma, paquete de Arka, interruptor y HMAC. -->
         <provider android:name=".ipc.HubLinkProvider" android:authorities="${applicationId}.hublink"
             android:exported="true" android:permission="com.zirakusa.gatewayhub.permission.LINK" />
+        <!-- La foto recién hecha: la cámara del teléfono la deja en un archivo privado, que se borra al enviarla. -->
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.shots"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/shots" />
+        </provider>
     </application>
 </manifest>

@@ -7,6 +7,7 @@ import com.zirakusa.walkie.net.ChatLine
 import com.zirakusa.walkie.net.Channels
 import com.zirakusa.walkie.net.Conversation
 import com.zirakusa.walkie.net.Kind
+import com.zirakusa.walkie.net.Off
 import com.zirakusa.walkie.net.Packet
 import com.zirakusa.walkie.net.Reach
 import org.json.JSONArray
@@ -42,6 +43,8 @@ interface WalkieControl {
     val codec: String
     /** The app cleans the voice of calls; false: the phone does, if it can. */
     val ownCleaning: Boolean
+    /** What is off on the phone and keeps the radio from finding anyone. */
+    val turnedOff: Off?
     val callsFrom: CallPolicy
     val expiryDays: Int
     val conversations: List<Conversation>
@@ -114,7 +117,7 @@ class WalkieMcp(private val radio: WalkieControl, private val version: String) {
                 JSONObject().put("name", p.name).put("announced", p.announced).put("favorite", p.favorite)
                     .put("canCall", p.canCall).put("reach", p.reach.code).apply { if (p.alias.isNotEmpty()) put("alias", p.alias) }
             }))
-            .put("call", callJson(radio.call))
+            .put("call", callJson(radio.call)).apply { radio.turnedOff?.let { put("needs", it.code) } }
         "walkie_messages" -> JSONObject().put("messages", JSONArray(radio.lines.takeLast(args.optInt("limit", 20)).map(::line)))
         "walkie_send" -> when (radio.send(Packet.clean(args.getString("text")))) {
             Sent.OK -> JSONObject().put("ok", true).put("to", JSONArray(radio.peers))

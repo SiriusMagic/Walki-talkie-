@@ -83,7 +83,11 @@
     <string name="recording">Grabando… suelta para enviar</string>
     <string name="recording_cancel">Suelta para cancelar</string>
     <string name="note_short">Muy corta: mantén al menos 1 segundo.</string>
-    <string name="attach">Enviar foto</string>
+    <string name="take_photo">Hacer una foto</string>
+    <string name="attach">Enviar foto de la galería</string>
+    <string name="no_camera">Este teléfono no tiene una app de cámara.</string>
+    <string name="bluetooth_off">Enciende el Bluetooth: sin él no se encuentran los otros teléfonos.</string>
+    <string name="location_off">Enciende la Ubicación: en este Android, sin ella no se encuentran los otros teléfonos. Tu posición no se usa.</string>
     <string name="image_sending">La foto va comprimida (menos de 60 KB).</string>
     <string name="image_failed">No se pudo preparar la foto.</string>
     <string name="nobody_new">Nadie conectado tiene Walkie-Talkie 1.0 o posterior.</string>

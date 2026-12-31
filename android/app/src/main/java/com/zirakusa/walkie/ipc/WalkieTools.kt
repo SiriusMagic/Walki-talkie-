@@ -16,7 +16,7 @@ object WalkieTools {
 
     fun list(): JSONArray = JSONArray()
         .put(tool("walkie_status", "Radio on/off, channel, this phone's name, voice codec, who cleans the voice of calls, who may call, who is connected " +
-            "(alias, favourite, approximate reach, can be called) and the call in progress.", true, JSONObject(), emptyList()))
+            "(alias, favourite, approximate reach, can be called) and the call in progress. needs: bluetooth or location is off and nobody can be found until the person turns it on.", true, JSONObject(), emptyList()))
         .put(tool("walkie_messages", "The recent chat of the channel, oldest first: texts; live voice turns, voice notes and " +
             "calls with their length only (the audio is never given out); images with their size only.", true,
             JSONObject().put("limit", JSONObject().put("type", "integer").put("minimum", 1).put("maximum", MAX_LIMIT)

@@ -1,6 +1,8 @@
 package com.zirakusa.walkie.ui
 
+import android.content.Context
 import android.graphics.Bitmap
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
@@ -76,9 +79,11 @@ import com.zirakusa.walkie.net.Kind
 import com.zirakusa.walkie.net.Link
 import com.zirakusa.walkie.net.MediaPacket
 import com.zirakusa.walkie.net.Notes
+import com.zirakusa.walkie.net.Off
 import com.zirakusa.walkie.net.Radio
 import com.zirakusa.walkie.net.RadioService
 import com.zirakusa.walkie.net.Reach
+import com.zirakusa.walkie.net.Shot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -102,18 +107,21 @@ fun MainScreen(settings: Settings, canRadio: () -> Boolean, canTalk: () -> Boole
     var draft by remember { mutableStateOf("") }
     val say = { id: Int -> Toast.makeText(context, id, Toast.LENGTH_SHORT).show() }
     val notes = remember { Notes(context.applicationContext) }
-    LaunchedEffect(Unit) { if (!Radio.on) Radio.moveTo(settings.channel) }
-    LaunchedEffect(state.channel) { settings.channel = state.channel } // Arka may move it too
+    LaunchedEffect(Unit) {
+        if (!Radio.on) Radio.moveTo(settings.channel)
+        Radio.state.collect { settings.channel = it.channel } // Arka may move it too
+    }
     val turnOn = {
         if (!canRadio()) askPermissions() else { Radio.start(context, settings.name, state.channel); RadioService.start(context) }
     }
     val sent = { r: Sent -> when (r) { Sent.OFF -> say(R.string.off_first); Sent.ALONE -> say(R.string.nobody_new); else -> Unit } }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) scope.launch {
-            say(R.string.image_sending)
-            val jpeg = withContext(Dispatchers.IO) { Images.compress(context, uri) }
-            if (jpeg == null) say(R.string.image_failed)
-            else sent(withContext(Dispatchers.IO) { Radio.sendMedia(MediaPacket(note = false, mime = "image/jpeg", seconds = 0, data = jpeg)) })
+        if (uri != null) scope.launch { sendPhoto(context, uri, say, sent) }
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        scope.launch {
+            if (taken) sendPhoto(context, Shot.uri(context), say, sent)
+            withContext(Dispatchers.IO) { Shot.delete(context) }
         }
     }
     Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 12.dp)) {
@@ -128,6 +136,9 @@ fun MainScreen(settings: Settings, canRadio: () -> Boolean, canTalk: () -> Boole
         }
         when {
             !state.on -> Text(stringResource(R.string.off_first), style = MaterialTheme.typography.bodySmall)
+            state.peers.isEmpty() && state.turnedOff != null -> Text(stringResource(when (state.turnedOff) {
+                Off.LOCATION -> R.string.location_off; else -> R.string.bluetooth_off
+            }), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             state.peers.isEmpty() -> Text(stringResource(R.string.peers_none), style = MaterialTheme.typography.bodySmall)
             else -> Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 state.peers.entries.sortedBy { Radio.display(it.key) }.forEach { (id, p) ->
@@ -143,6 +154,10 @@ fun MainScreen(settings: Settings, canRadio: () -> Boolean, canTalk: () -> Boole
         Chat(state.lines, Modifier.weight(1f)) { viewing = it }
         state.hearing?.let { Text(stringResource(R.string.hearing, it), color = Talk, style = MaterialTheme.typography.titleMedium) }
         Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton({
+                if (!state.on) say(R.string.off_first)
+                else runCatching { camera.launch(Shot.uri(context)) }.onFailure { say(R.string.no_camera) }
+            }) { Icon(Icons.Filled.PhotoCamera, stringResource(R.string.take_photo)) }
             IconButton({
                 if (!state.on) say(R.string.off_first)
                 else pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -183,6 +198,14 @@ fun MainScreen(settings: Settings, canRadio: () -> Boolean, canTalk: () -> Boole
     person?.let { id -> PersonDialog(id, state, { person = null }) { if (!canTalk()) { say(R.string.mic_needed); askPermissions() } else Radio.dial(id); person = null } }
     viewing?.let { id -> ImageDialog(id) { viewing = null } }
     ConfirmDialog(state.confirm, canTalk, askPermissions)
+}
+
+/** Compressed and without its metadata, to everyone on the channel. */
+private suspend fun sendPhoto(context: Context, uri: Uri, say: (Int) -> Unit, sent: (Sent) -> Unit) {
+    say(R.string.image_sending)
+    val jpeg = withContext(Dispatchers.IO) { Images.compress(context, uri) }
+    if (jpeg == null) say(R.string.image_failed)
+    else sent(withContext(Dispatchers.IO) { Radio.sendMedia(MediaPacket(note = false, mime = "image/jpeg", seconds = 0, data = jpeg)) })
 }
 
 private suspend fun finish(notes: Notes, cancel: Boolean, say: (Int) -> Unit, sent: (Sent) -> Unit) {

@@ -1,3 +1,23 @@
+# Walkie-Talkie 1.2.0: se conecta mejor, y fotos con la cámara
+
+> **No probado en teléfonos reales.** La conexión se comprobó en el ordenador, con teléfonos simulados que se encuentran a la vez.
+
+- **Arreglado: los teléfonos no se conectaban bien, sobre todo en el canal 1.** El canal 1 no tenía nada especial: es el de fábrica y
+  donde está casi todo el mundo. Al encontrarse, los dos teléfonos pedían conectarse a la vez, los pedidos chocaban y la app no volvía a
+  intentarlo. Ahora uno pide primero, el otro solo entra si eso no sirvió, y se insiste hasta lograrlo.
+- **Vuelve a conectarse sola** si alguien se cae pero sigue cerca. Si no aparece nadie en un minuto, empieza la búsqueda de nuevo.
+- Si la radio no arranca (por ejemplo, con el Bluetooth apagado), lo intenta otra vez cada 8 segundos.
+- **Avisa si falta algo:** Bluetooth apagado o, hasta Android 12, Ubicación apagada. Antes solo decía «Buscando teléfonos…».
+- Al cambiar de canal ya no se cuela un teléfono del canal anterior, y tocar el canal en el que ya estás no desconecta a nadie.
+- **Foto con la cámara:** un botón nuevo junto al de la galería. Usa la cámara del teléfono, así que no pide permiso de cámara. La foto
+  no se guarda: se borra en cuanto sale comprimida. Si algo falla a medias, se borra la próxima vez que se abra la app.
+- **Arka:** `walkie_status` dice con `needs` si falta Bluetooth o Ubicación. No hay herramienta para hacer o enviar fotos: la cámara solo
+  la abres tú.
+
+**Medido en el ordenador** (300 repeticiones; todos se encuentran a la vez y cada conexión tarda 1 s): con nombres distintos, 2 teléfonos
+quedan conectados en 1,7 s y 5 en 4,8 s. Con el mismo nombre decide el azar: lo normal es 6 s para 2 y 12 s para 5, y lo peor, 42 s. Por eso
+conviene poner un nombre distinto en cada teléfono (Ajustes).
+
 # Walkie-Talkie 1.1.0: llamadas sin eco, con motor en Rust
 
 > **No probado en un teléfono real.** Medido en el ordenador, con voces de verdad y un altavoz, un cuarto y una red simulados.

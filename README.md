@@ -31,7 +31,11 @@ Zirakusa y se instala desde la Tienda.
 - **Llave de cada teléfono:** cada instalación tiene una llave propia en el Android Keystore. Al conectar, cada teléfono
   firma un reto nuevo del otro; solo un teléfono que lo firma bien es «comprobado» y puede ser favorito (el nombre no
   vale, cualquiera puede copiarlo). Demuestra que es el mismo teléfono de antes, no quién lo usa.
-- **Fotos:** el botón de imagen abre el selector de fotos de Android (sin permiso de almacenamiento). La foto se gira
+- **Conexión que insiste:** cuando dos teléfonos se encuentran, uno pide conectarse y el otro solo entra si eso no sirvió
+  (`net/Finder.kt`); si falla o alguien se cae, vuelve a intentarlo. Avisa si el Bluetooth o la Ubicación (hasta Android 12) están
+  apagados.
+- **Fotos:** el botón de cámara abre la app de cámara del teléfono (sin permiso de cámara; el archivo es privado y se borra al
+  comprimirlo) y el de imagen, el selector de fotos de Android (sin permiso de almacenamiento). La foto se gira
   según su orientación, se reduce a 1280 px como mucho y se vuelve a comprimir en JPEG por debajo de 60 KB (tope 96 KB);
   al recomprimirla se pierden sus metadatos (incluida la posición GPS). **Las fotos no se guardan:** se ven mientras la
   app sigue abierta y en el historial solo queda la línea «Foto».
@@ -64,7 +68,7 @@ firma, el interruptor y HMAC en cada petición). Sin puertos, relay ni enlace p�
 
 | Herramienta | Qué hace | Ejemplo para Arka |
 | --- | --- | --- |
-| `walkie_status` | Radio, canal, tu nombre, códec, quién limpia la voz, quién puede llamarte, personas (alias, favorito, alcance) y la llamada | «quién está en el walkie» |
+| `walkie_status` | Radio, canal, tu nombre, códec, quién limpia la voz, quién puede llamarte, personas (alias, favorito, alcance), la llamada y si falta Bluetooth o Ubicación (`needs`) | «quién está en el walkie» |
 | `walkie_messages` | Últimos mensajes: texto; voz en vivo, notas y llamadas solo con su duración; fotos solo con su tamaño | «qué dicen en el walkie» |
 | `walkie_send` | Escribe un mensaje a todos los del canal (Arka pregunta antes) | «manda por el walkie voy en camino» |
 | `walkie_channel` | Cambia de canal (1 a 16) | «pon el walkie en el canal 3» |
@@ -90,8 +94,6 @@ y lo hace la persona en la app).
 - Distancia en metros por la señal: Nearby no da la intensidad de la señal; se usa la calidad del enlace.
 - Pantalla de llamada sobre la pantalla bloqueada: el permiso de pantalla completa está restringido desde Android 14; se
   usa una notificación de llamada con timbre y «Aceptar/Rechazar».
-- Hacer una foto con la cámara desde la app: haría falta el permiso de cámara o guardar la foto en la galería; se usa
-  el selector de fotos, que no pide permisos.
 - Hoja «Cerca» con búsqueda de 15 s y botón para buscar otra vez: Nearby ya busca todo el tiempo mientras la radio está
   encendida y la fila de personas conectadas cumple esa función.
 - Ondas animadas del nivel del micrófono: hay una barra de nivel sencilla mientras grabas una nota.
